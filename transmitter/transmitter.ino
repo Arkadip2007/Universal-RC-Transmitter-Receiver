@@ -545,6 +545,8 @@ void setup() {
   currentState = BOOT;
   triggerSound(5);
 
+  // setup() এর একদম নিচে currentState = BOOT; এর পরে বসান:
+  Serial.begin(115200); // এখানে স্পিড ১১৫২০০ সেট করলাম, যা খুবই ফাস্ট এবং নিখুঁত
 }
 
 // ================= CORE LOOP =================
@@ -566,6 +568,12 @@ void loop() {
   data.roll     = processChannel(rawRO, 3);
   data.sw1 = !digitalRead(SW1_PIN);
   data.sw2 = !digitalRead(SW2_PIN);
+
+  //loop() এর নিচতলার // --- TRANSMISSION --- এর ঠিক উপরে এটি বসান:
+  Serial.print("TX_TH: "); Serial.print(data.throttle); Serial.print(" | ");
+  Serial.print("TX_YA: "); Serial.print(data.yaw);      Serial.print(" | ");
+  Serial.print("TX_PI: "); Serial.print(data.pitch);    Serial.print(" | ");
+  Serial.print("TX_RO: "); Serial.println(data.roll);
 
   // --- TRANSMISSION ---
   bool txSuccess = radio.write(&data, sizeof(data));
