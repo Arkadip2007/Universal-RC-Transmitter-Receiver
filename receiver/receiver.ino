@@ -1,5 +1,5 @@
 // ==============================================================================
-//                    UNIVERSAL RC RECEIVER FIRMWARE - V2
+//                    UNIVERSAL RC RECEIVER FIRMWARE - V3
 // ==============================================================================
 // Hardware Architecture: Arduino Nano / Uno (ATmega328P)
 // Radio: NRF24L01+ 2.4GHz Transceiver (SPI) with AMS1117 3.3V Regulator
@@ -85,7 +85,7 @@ void resetToFailsafeDefaults() {
 // ==============================================================================
 void setup() {
   Serial.begin(115200);
-  Serial.println(F("--- Universal RC Receiver V2 Initializing ---"));
+  Serial.println(F("--- Universal RC Receiver V3 Initializing ---"));
 
   // Attach ESCs with precise 1000us - 2000us limits (Standard 50Hz RC pulse)
   escThrottle.attach(PIN_ESC_THROTTLE, 1000, 2000);
