@@ -1,6 +1,7 @@
 #include <SPI.h>
 #include <nRF24L01.h>
 #include <RF24.h>
+#include <Servo.h> // Fixed: Using Servo library instead of raw PWM
 
 // =====================================================
 // NRF24
@@ -11,7 +12,8 @@ const byte address[6] = "00001";
 // =====================================================
 // DATA
 // =====================================================
-struct Data {
+// Fixed: Added __attribute__((packed)) to match transmitter exactly
+struct __attribute__((packed)) Data {
   uint16_t throttle;
   uint16_t yaw;
   uint16_t pitch;
@@ -23,20 +25,24 @@ struct Data {
 Data data;
 
 // =====================================================
-// ESC PINS (PWM)
+// ESC SERVOS
 // =====================================================
+Servo escThrottle;
+Servo escYaw;
+Servo escPitch;
+Servo escRoll;
+
 const int pinThrottle = 6;
 const int pinYaw      = 9;
 const int pinPitch    = 5;
 const int pinRoll     = 3;
 
 // =====================================================
-// AUXILIARY CHANNELS (Pure Binary Output)
+// AUXILIARY CHANNELS
 // =====================================================
-// আগে যেগুলো LED পিন ছিল, এখন সেগুলো রিসিভারের চ্যানেল আউটপুট পিন
-#define CH5_PIN 2  // SW1 এর ডিরেক্ট বাইনারি আউটপুট
-#define CH6_PIN 4  // SW2 এর ডিরেক্ট বাইনারি আউটপুট
-#define CH7_PIN 7  // হোল্ড ফাংশন দিয়ে কন্ট্রোল হবে
+#define CH5_PIN 2  
+#define CH6_PIN 4  
+#define CH7_PIN 7  
 
 // =====================================================
 // FAILSAFE & STATE
@@ -44,7 +50,6 @@ const int pinRoll     = 3;
 unsigned long lastReceiveTime = 0;
 bool inFailsafe = false;
 
-// হোল্ড ফাংশনের জন্য ভেরিয়েবল
 bool prevSW1 = false;
 bool prevSW2 = false;
 
@@ -54,7 +59,6 @@ unsigned long sw2PressStart = 0;
 bool sw1HoldTriggered = false;
 bool sw2HoldTriggered = false;
 
-// CH7 এর পার্মানেন্ট অন/অফ স্টেট ধরে রাখার জন্য
 bool ch7State = false; 
 
 // =====================================================
@@ -74,26 +78,25 @@ void resetData() {
 // =====================================================
 void setup() {
   Serial.begin(115200); 
-  Serial.println(F("--- Drone Receiver V5 (Pure Data Mode) Initialized ---"));
+  Serial.println(F("--- Drone Receiver (Servo Fixed & AutoAck Enabled) ---"));
   
-  // ================= ESC =================
-  pinMode(pinThrottle, OUTPUT);
-  pinMode(pinYaw, OUTPUT);
-  pinMode(pinPitch, OUTPUT);
-  pinMode(pinRoll, OUTPUT);
+  // ================= ESC ATTACH =================
+  escThrottle.attach(pinThrottle, 1000, 2000);
+  escYaw.attach(pinYaw, 1000, 2000);
+  escPitch.attach(pinPitch, 1000, 2000);
+  escRoll.attach(pinRoll, 1000, 2000);
 
-  // প্রথমবার আর্ম/স্টার্ট করার জন্য প্রাথমিক সিগন্যাল
-  analogWrite(pinThrottle, map(1000, 1000, 2000, 13, 26)); 
-  analogWrite(pinYaw,      map(1500, 1000, 2000, 13, 26));
-  analogWrite(pinPitch,    map(1500, 1000, 2000, 13, 26));
-  analogWrite(pinRoll,     map(1500, 1000, 2000, 13, 26));
+  // Initial arming signals
+  escThrottle.writeMicroseconds(1000);
+  escYaw.writeMicroseconds(1500);
+  escPitch.writeMicroseconds(1500);
+  escRoll.writeMicroseconds(1500);
 
   // ================= AUX PINS =================
   pinMode(CH5_PIN, OUTPUT);
   pinMode(CH6_PIN, OUTPUT);
   pinMode(CH7_PIN, OUTPUT);
 
-  // শুরুতে সব লো থাকবে
   digitalWrite(CH5_PIN, LOW);
   digitalWrite(CH6_PIN, LOW);
   digitalWrite(CH7_PIN, LOW);
@@ -102,9 +105,10 @@ void setup() {
   resetData();
   radio.begin();
   radio.openReadingPipe(1, address); 
-  radio.setPALevel(RF24_PA_LOW);
+  // রিসিভারের PA লেভেল HIGH রাখা হলো যাতে ACK প্যাকেট পাঠানোর সময় ন্যানোর ৩.৩V রেগুলেটরে চাপ না পড়ে
+  radio.setPALevel(RF24_PA_HIGH); 
   radio.setDataRate(RF24_250KBPS);
-  radio.setAutoAck(false);
+  radio.setAutoAck(true); // <--- FIXED: AutoAck Enable করা হলো ট্রান্সমিটারকে ফিডব্যাক দিতে
   radio.startListening();
 }
 
@@ -112,14 +116,10 @@ void setup() {
 // LOOP
 // =====================================================
 void loop() {
-  // =================================================
-  // RECEIVE & SERIAL PRINT
-  // =================================================
   if (radio.available()) {
     radio.read(&data, sizeof(data));
     lastReceiveTime = millis();
 
-    // সিরিয়াল মনিটরে লাইভ ডাটা প্রিন্ট (ফ্লাইট কন্ট্রোলারের মতো দেখার জন্য)
     Serial.print(F("[RCV] T:")); Serial.print(data.throttle);
     Serial.print(F(" | Y:"));    Serial.print(data.yaw);
     Serial.print(F(" | P:"));    Serial.print(data.pitch);
@@ -134,71 +134,50 @@ void loop() {
     }
   }
 
-  // =================================================
   // FAILSAFE
-  // =================================================
   if (millis() - lastReceiveTime > 1000) {
-    resetData(); // ডাটা জিরো করে দেবে, ফলে CH5 ও CH6 অটোমেটিক LOW হয়ে যাবে
-    
+    resetData();
     if (!inFailsafe) {
       Serial.println(F("!!! WARNING: Failsafe Triggered! Signal Lost !!!"));
     }
     inFailsafe = true;
   }
 
-  // =================================================
-  // ESC OUTPUT
-  // =================================================
-  analogWrite(pinThrottle, map(data.throttle, 1000, 2000, 13, 26));
-  analogWrite(pinYaw,      map(data.yaw,      1000, 2000, 13, 26));
-  analogWrite(pinPitch,    map(data.pitch,    1000, 2000, 13, 26));
-  analogWrite(pinRoll,     map(data.roll,     1000, 2000, 13, 26));
+  // ESC OUTPUT using Servo.h for clean 50Hz PWM
+  escThrottle.writeMicroseconds(data.throttle);
+  escYaw.writeMicroseconds(data.yaw);
+  escPitch.writeMicroseconds(data.pitch);
+  escRoll.writeMicroseconds(data.roll);
 
-  // ফেইলসেফ মোডে না থাকলে সুইচ ক্যালকুলেশন হবে
   if (!inFailsafe) {
-    // =================================================
-    // AUXILIARY CHANNELS OUTPUT (Direct Binary Mapping)
-    // =================================================
-    // সুইচ অন থাকলে হাই, অফ থাকলে ডিরেক্ট লো হবে
     digitalWrite(CH5_PIN, data.sw1 ? HIGH : LOW);
     digitalWrite(CH6_PIN, data.sw2 ? HIGH : LOW);
 
-    // =================================================
-    // HOLD FUNCTION (CH7)
-    // =================================================
-    
-    // ----- SW1 Hold Logic -----
+    // CH7 Hold Logic
     if (data.sw1 && !prevSW1) {
       sw1PressStart = millis();
       sw1HoldTriggered = false;
     }
-    
     if (data.sw1 && !sw1HoldTriggered) {
       if (millis() - sw1PressStart >= 2000) {
-        ch7State = !ch7State; // স্টেট টগল হবে
-        digitalWrite(CH7_PIN, ch7State ? HIGH : LOW); // সিম্পল ডিজিটাল হাই/লো
+        ch7State = !ch7State;
+        digitalWrite(CH7_PIN, ch7State ? HIGH : LOW);
         sw1HoldTriggered = true; 
-        
-        Serial.print(F("[RCV] CH7 Toggled by SW1 Hold. New State: "));
-        Serial.println(ch7State);
+        Serial.print(F("[RCV] CH7 Toggled by SW1. State: ")); Serial.println(ch7State);
       }
     }
     prevSW1 = data.sw1;
 
-    // ----- SW2 Hold Logic -----
     if (data.sw2 && !prevSW2) {
       sw2PressStart = millis();
       sw2HoldTriggered = false;
     }
-    
     if (data.sw2 && !sw2HoldTriggered) {
       if (millis() - sw2PressStart >= 2000) {
-        ch7State = !ch7State; // স্টেট টগল হবে
-        digitalWrite(CH7_PIN, ch7State ? HIGH : LOW); // সিম্পল ডিজিটাল হাই/লো
+        ch7State = !ch7State;
+        digitalWrite(CH7_PIN, ch7State ? HIGH : LOW);
         sw2HoldTriggered = true; 
-        
-        Serial.print(F("[RCV] CH7 Toggled by SW2 Hold. New State: "));
-        Serial.println(ch7State);
+        Serial.print(F("[RCV] CH7 Toggled by SW2. State: ")); Serial.println(ch7State);
       }
     }
     prevSW2 = data.sw2;
