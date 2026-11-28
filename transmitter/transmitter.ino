@@ -76,14 +76,11 @@ unsigned long lastColonBlink = 0;
 bool isSerialActive = false;      // ফিক্স ১: হার্ডওয়্যার বাগ এড়ানোর আসল ট্র্যাকিং ফ্ল্যাগ
 unsigned long lastSerialPrint = 0; // ফিক্স ২: ডিলে ছাড়া ডাটা রিফ্রেশ করার টাইমার
 
-// Non-blocking Buzzer Variables
-unsigned long buzzerTargetTime = 0;
-unsigned long buzzerToggleTime = 0;
-unsigned long buzzerSequenceTime = 0;
-int buzzerBeepsCount = 0;
-int buzzerPeriod = 0;
-bool buzzerIsOn = false;
-int currentSoundType = 0; 
+// ================= NEW NON-BLOCKING AUDIO ENGINE VARIABLES =================
+int currentSoundType = 0;
+unsigned long soundStartTime = 0;
+int soundStateStep = 0;
+bool soundInitialized = false; 
 
 // Pre-declaration
 void runAutoEscCalibration();
@@ -96,60 +93,77 @@ void triggerSound(int soundType);
 void updateBuzzer();
 uint16_t processChannel(uint16_t rawVal, byte chIndex);
 
-// ================= AUDIO BUZZER ENGINE =================
+// ================= NEW AUDIO BUZZER ENGINE =================
 void triggerSound(int soundType) {
-  if (currentSoundType == 8 && soundType != 8 && soundType != 5) return;
   currentSoundType = soundType;
-  buzzerBeepsCount = 0;
-  buzzerIsOn = false;
-  buzzerTargetTime = 0;
-  buzzerSequenceTime = millis();
+  soundStartTime = millis();
+  soundStateStep = 0;
+  soundInitialized = false;
 }
 
 void updateBuzzer() {
   unsigned long now = millis();
-  if (buzzerTargetTime > 0 && now < buzzerTargetTime) {
-    if (now - buzzerToggleTime >= (unsigned long)buzzerPeriod) {
-      buzzerIsOn = !buzzerIsOn;
-      digitalWrite(BUZZER, buzzerIsOn ? HIGH : LOW);
-      buzzerToggleTime = now;
-    }
-    return;
-  } else if (buzzerTargetTime > 0 && now >= buzzerTargetTime) {
-    digitalWrite(BUZZER, LOW);
-    buzzerTargetTime = 0;
-  }
+  unsigned long elapsed = now - soundStartTime;
 
   switch(currentSoundType) {
-    case 1: buzzerPeriod = 1; buzzerTargetTime = now + 40; currentSoundType = 0;
-      break; 
-    case 2: 
-      if (buzzerBeepsCount < 2) {
-        if (buzzerTargetTime == 0 && (now - buzzerSequenceTime >= 80)) {
-          buzzerPeriod = 1;
-          buzzerTargetTime = now + 35; buzzerBeepsCount++; buzzerSequenceTime = now;
-        }
-      } else { currentSoundType = 0;
-      } break;
-    case 3: 
-      if (buzzerBeepsCount < 3) {
-        if (buzzerTargetTime == 0 && (now - buzzerSequenceTime >= 60)) {
-          buzzerPeriod = 1;
-          buzzerTargetTime = now + 30; buzzerBeepsCount++; buzzerSequenceTime = now;
-        }
-      } else { currentSoundType = 0;
-      } break;
-    case 4: buzzerPeriod = 3; buzzerTargetTime = now + 250; currentSoundType = 0; break;
-    case 5: 
-      if (buzzerBeepsCount < 3) {
-        if (buzzerTargetTime == 0 && (now - buzzerSequenceTime >= 120)) {
-          buzzerPeriod = 2 - buzzerBeepsCount;
-          buzzerTargetTime = now + 60; buzzerBeepsCount++; buzzerSequenceTime = now;
-        }
-      } else { currentSoundType = 0;
-      } break;
-    case 6: buzzerPeriod = 4; buzzerTargetTime = now + 600; currentSoundType = 0; break;
-    case 7: buzzerPeriod = 2; buzzerTargetTime = now + 15; currentSoundType = 0; break;
+    case 0: // No sound
+      noTone(BUZZER);
+      break;
+
+    case 1: // D4 Single Click (3-step rising resonance tone)
+      if (elapsed < 30) { tone(BUZZER, 2000); }
+      else if (elapsed < 70) { tone(BUZZER, 2500); } // 40ms delay effect
+      else if (elapsed < 110) { tone(BUZZER, 3000); } // 40ms delay effect
+      else { noTone(BUZZER); currentSoundType = 0; }
+      break;
+
+    case 2: // Value & Brightness INCREASE / Serial ON (Low to High with 70ms gap)
+      if (elapsed < 40) { tone(BUZZER, 500); }
+      else if (elapsed < 110) { noTone(BUZZER); } // 70ms Silence gap
+      else if (elapsed < 120) { tone(BUZZER, 4000); }
+      else { noTone(BUZZER); currentSoundType = 0; }
+      break;
+
+    case 3: // Value & Brightness DECREASE / Serial OFF (High to Low with 70ms gap)
+      if (elapsed < 10) { tone(BUZZER, 4000); }
+      else if (elapsed < 80) { noTone(BUZZER); } // 70ms Silence gap
+      else if (elapsed < 120) { tone(BUZZER, 500); }
+      else { noTone(BUZZER); currentSoundType = 0; }
+      break;
+
+    case 4: // D4 Hold Click / Long Press (Continuous Heavy to Sharp Alert)
+      if (elapsed < 200) { tone(BUZZER, 900); }
+      else if (elapsed < 400) { tone(BUZZER, 2500); }
+      else { noTone(BUZZER); currentSoundType = 0; }
+      break;
+
+    case 5: // PREMIUM STARTING BOOT THEME (A short 5-step melody song)
+      if (elapsed < 100) { tone(BUZZER, 1047); }    // Note C6
+      else if (elapsed < 200) { tone(BUZZER, 1319); } // Note E6
+      else if (elapsed < 300) { tone(BUZZER, 1568); } // Note G6
+      else if (elapsed < 450) { tone(BUZZER, 2093); } // Note C7 (High Peak)
+      else if (elapsed < 650) { tone(BUZZER, 2637); } // Note E7 Sustained
+      else { noTone(BUZZER); currentSoundType = 0; }
+      break;
+
+    case 6: // D5 Single Click (Double Blink / Beep Style)
+      if (elapsed < 30) { tone(BUZZER, 2400); }
+      else if (elapsed < 60) { noTone(BUZZER); }     // Quick Gap
+      else if (elapsed < 90) { tone(BUZZER, 2400); }  // Second Blink
+      else { noTone(BUZZER); currentSoundType = 0; }
+      break;
+
+    case 7: // Menu Navigation Sharp Click (D4 Double & Triple Click)
+      if (elapsed < 15) { tone(BUZZER, 2800); }
+      else { noTone(BUZZER); currentSoundType = 0; }
+      break;
+
+    case 8: // Settings Save Successful (Retro Game Level-Up Style)
+      if (elapsed < 30) { tone(BUZZER, 2700); }
+      else if (elapsed < 60) { noTone(BUZZER); }     // 30ms Gap
+      else if (elapsed < 110) { tone(BUZZER, 3800); } // High Reward Tone
+      else { noTone(BUZZER); currentSoundType = 0; }
+      break;
   }
 }
 
@@ -261,9 +275,9 @@ void updateDisplay() {
   
   switch (currentState) {
     case BOOT: displayString("0__0", true); break;
+    
     case CONNECTING:
-      if (curTime - lastColonBlink >= 500) { colonState = !colonState; lastColonBlink = curTime;
-        triggerSound(7); }
+      if (curTime - lastColonBlink >= 500) { colonState = !colonState; lastColonBlink = curTime; }
       displayString("----", colonState); break;
 
     case HOME_LOOP:
@@ -385,8 +399,8 @@ void handleD4Action(int clicks, bool longPress, bool quickExit) {
       else if (currentMainMenu == 1) { currentState = SUB_MENU; currentSubMenu = 0; triggerSound(1); }
     }
     // ৪টি মেইন মেনু সাইকেল ঘোরানোর জন্য লুপের ব্যাপ্তি % 3 থেকে বাড়িয়ে % 4 করা হলো
-    else if (clicks == 2) { currentMainMenu = (currentMainMenu + 1) % 4; triggerSound(2); } 
-    else if (clicks == 3) { currentMainMenu = (currentMainMenu - 1 + 4) % 4; triggerSound(3); } 
+    else if (clicks == 2) { currentMainMenu = (currentMainMenu + 1) % 4; triggerSound(7); } 
+    else if (clicks == 3) { currentMainMenu = (currentMainMenu - 1 + 4) % 4; triggerSound(7); }
   } 
   else if (currentState == SUB_MENU) {
     if (longPress) { currentState = HOME_LOOP;
@@ -456,38 +470,41 @@ void handleD4Action(int clicks, bool longPress, bool quickExit) {
 void handleD5Action(int clicks, bool longPress, bool quickExit) {
   if (currentState == VALUE_EDIT && clicks == 1 && currentMainMenu == 1 && currentSubMenu > 0 && !isInsideEditing) {
     currentEditChannel = (currentEditChannel + 1) % 4;
-    triggerSound(1); return;
+    triggerSound(6); return; // D5 এর সিঙ্গেল ক্লিক অ্যাকশন (Double Blink)
   }
   
   if (currentState == VALUE_EDIT && clicks == 1) { isInsideEditing = false; loadSettingsFromEEPROM();
     currentState = HOME_LOOP; triggerSound(4); return; }
 
-  // মেইন বাটন ক্লিক অ্যাকশন চেইন (১, ২, ৩ এবং ৫ ক্লিকের জন্য আলাদা ঘর)
+  // মেইন বাটন ক্লিক অ্যাকশন চেইন
   if (clicks == 1) {
-    if (currentState != BOOT) { currentState = HOME_LOOP; triggerSound(1); }
+    if (currentState != BOOT) { currentState = HOME_LOOP;
+      triggerSound(6); } // D5 এর সিঙ্গেল ক্লিক অ্যাকশন (Double Blink)
   }
+  // --- বাগ ফিক্স ও সাউন্ড: ডবল ক্লিকে ব্রাইটনেস কমবে ---
   else if (clicks == 2) { 
-    if (displayBrightness < 7) displayBrightness++; 
+    if (displayBrightness > 0) displayBrightness--;
     display.setBrightness(displayBrightness); 
     EEPROM.update(EE_BRIGHT, displayBrightness); 
-    triggerSound(2);
+    triggerSound(3); // ব্রাইটনেস হ্রাস (High to Low Tone)
   }
+  // --- বাগ ফিক্স ও সাউন্ড: ট্রিপল ক্লিকে ব্রাইটনেস বাড়বে ---
   else if (clicks == 3) { 
-    if (displayBrightness > 0) displayBrightness--; 
+    if (displayBrightness < 7) displayBrightness++;
     display.setBrightness(displayBrightness); 
     EEPROM.update(EE_BRIGHT, displayBrightness); 
-    triggerSound(3);
+    triggerSound(2); // ব্রাইটনেস বৃদ্ধি (Low to High Tone)
   }
-  // handleD5Action() এর একদম নিচে ৫ ক্লিকের এই অংশটুকু শুধু রিপ্লেস করুন:
+  // --- সিরিয়াল মনিটর অন/অফ স্পেশাল সাউন্ড ---
   else if (clicks == 5) {
     if (!isSerialActive) { 
       isSerialActive = true;
       Serial.begin(115200);
-      triggerSound(5); // অন হওয়ার ৩টি কুইক বিপ
+      triggerSound(2); // সিরিয়াল অন (Upward Success Tone)
     } else {
       isSerialActive = false;
       Serial.end();
-      triggerSound(4); // অফ হওয়ার ১টি লম্বা বিপ
+      triggerSound(3); // সিরিয়াল অফ (Downward Cancel Tone)
     }
   }
 }
@@ -519,7 +536,7 @@ void triggerFactoryResetMode() {
     if (!digitalRead(BTN_D4)) { 
       for(int i=0; i<10; i++) EEPROM.write(i, 0xFF); 
       displayString("d0nE");
-      triggerSound(5); delay(1000); loadSettingsFromEEPROM(); break;
+      triggerSound(8); delay(1000); loadSettingsFromEEPROM(); break;
     }
     if (!digitalRead(BTN_D5)) { triggerSound(4); break; } 
     updateBuzzer(); delay(10);
