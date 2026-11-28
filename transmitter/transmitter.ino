@@ -43,7 +43,7 @@ TM1637Display display(CLK_PIN, DIO_PIN);
 #define EE_BRIGHT     9
 
 // ================= STATE MACHINE DEFINITIONS =================
-enum SystemState { BOOT, CONNECTING, HOME_LOOP, SUB_MENU, VALUE_EDIT };
+enum SystemState { BOOT, CONNECTING, HOME_LOOP, SUB_MENU, VALUE_EDIT, SIGNAL_LOST };
 SystemState currentState = BOOT;
 
 int currentMainMenu = 0;    // 0:INFO, 1:CH5E, 2:E5CC, 3:FAct (৪টি মেনু সাইকেল)
@@ -71,7 +71,8 @@ unsigned long connTimer = 0;
 bool colonState = false;
 unsigned long lastColonBlink = 0;
 // Signal Drop Check Variables
-
+int failedTxCount = 0;
+bool isCurrentlyLost = false;
 
 // Non-blocking Buzzer Variables
 unsigned long buzzerTargetTime = 0;
@@ -147,6 +148,11 @@ void updateBuzzer() {
       } break;
     case 6: buzzerPeriod = 4; buzzerTargetTime = now + 600; currentSoundType = 0; break;
     case 7: buzzerPeriod = 2; buzzerTargetTime = now + 15; currentSoundType = 0; break;
+    case 8: 
+      if (buzzerTargetTime == 0 && (now - buzzerSequenceTime >= 400)) {
+        buzzerPeriod = 2;
+        buzzerTargetTime = now + 150; buzzerSequenceTime = now;
+      } break;
   }
 }
 
@@ -254,7 +260,8 @@ void displayString(const char* str, bool showColon = false) {
 void updateDisplay() {
   unsigned long curTime = millis();
   char buf[5];
-  
+  if (currentState == SIGNAL_LOST) { displayString("LO5t"); return; }
+
   switch (currentState) {
     case BOOT: displayString("0__0", true); break;
     case CONNECTING:
@@ -369,6 +376,11 @@ void updateDisplay() {
 
 // ================= ACTION HANDLERS =================
 void handleD4Action(int clicks, bool longPress, bool quickExit) {
+  if (currentState == SIGNAL_LOST || currentState == CONNECTING) {
+    if (clicks == 1) { currentState = HOME_LOOP;
+      currentMainMenu = 0; triggerSound(1); }
+    return;
+  }
 
   if (currentState == HOME_LOOP) {
     if (clicks == 1) {
@@ -450,7 +462,7 @@ void handleD4Action(int clicks, bool longPress, bool quickExit) {
 }
 
 void handleD5Action(int clicks, bool longPress, bool quickExit) {
- 
+  if (currentState == SIGNAL_LOST) return;
   if (currentState == VALUE_EDIT && clicks == 1 && currentMainMenu == 1 && currentSubMenu > 0 && !isInsideEditing) {
     currentEditChannel = (currentEditChannel + 1) % 4;
     triggerSound(1); return;
@@ -544,9 +556,6 @@ void setup() {
   bootTimer = millis();
   currentState = BOOT;
   triggerSound(5);
-
-  // setup() এর একদম নিচে currentState = BOOT; এর পরে বসান:
-  Serial.begin(115200); // এখানে স্পিড ১১৫২০০ সেট করলাম, যা খুবই ফাস্ট এবং নিখুঁত
 }
 
 // ================= CORE LOOP =================
@@ -569,12 +578,6 @@ void loop() {
   data.sw1 = !digitalRead(SW1_PIN);
   data.sw2 = !digitalRead(SW2_PIN);
 
-  //loop() এর নিচতলার // --- TRANSMISSION --- এর ঠিক উপরে এটি বসান:
-  Serial.print("TX_TH: "); Serial.print(data.throttle); Serial.print(" | ");
-  Serial.print("TX_YA: "); Serial.print(data.yaw);      Serial.print(" | ");
-  Serial.print("TX_PI: "); Serial.print(data.pitch);    Serial.print(" | ");
-  Serial.print("TX_RO: "); Serial.println(data.roll);
-
   // --- TRANSMISSION ---
   bool txSuccess = radio.write(&data, sizeof(data));
 
@@ -586,5 +589,15 @@ void loop() {
     if (txSuccess || (currentMillis - connTimer >= 60000)) currentState = HOME_LOOP;
   }
 
-  
+  if (txSuccess) {
+    failedTxCount = 0;
+    if (isCurrentlyLost) { isCurrentlyLost = false;
+      if (currentState == SIGNAL_LOST) { currentState = HOME_LOOP; triggerSound(1); } }
+  } else {
+    if (currentState != BOOT && currentState != CONNECTING) failedTxCount++;
+  }
+  if (failedTxCount > 50 && !isCurrentlyLost && (currentState != BOOT && currentState != CONNECTING)) {
+    isCurrentlyLost = true;
+    currentState = SIGNAL_LOST; triggerSound(8); 
+  }
 }
