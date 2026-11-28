@@ -1,185 +1,207 @@
+// ==============================================================================
+//                    UNIVERSAL RC RECEIVER FIRMWARE - V2
+// ==============================================================================
+// Hardware Architecture: Arduino Nano / Uno (ATmega328P)
+// Radio: NRF24L01+ 2.4GHz Transceiver (SPI) with AMS1117 3.3V Regulator
+// Actuator Outputs: 4x ESC/Servo 50Hz PWM via Servo.h
+// Auxiliary Outputs: 3x Digital Channels (CH5, CH6, CH7 Toggle)
+// ==============================================================================
+
 #include <SPI.h>
 #include <nRF24L01.h>
 #include <RF24.h>
-#include <Servo.h> // Fixed: Using Servo library instead of raw PWM
+#include <Servo.h>
 
-// =====================================================
-// NRF24
-// =====================================================
-RF24 radio(8, 10); // CE, CSN
-const byte address[6] = "00001";
+// ==============================================================================
+// 1. HARDWARE PIN DEFINITIONS
+// ==============================================================================
+#define PIN_RADIO_CE         8    // NRF24 Chip Enable
+#define PIN_RADIO_CSN        10   // NRF24 Chip Select Not
 
-// =====================================================
-// DATA
-// =====================================================
-// Fixed: Added __attribute__((packed)) to match transmitter exactly
-struct __attribute__((packed)) Data {
-  uint16_t throttle;
-  uint16_t yaw;
-  uint16_t pitch;
-  uint16_t roll;
-  bool sw1;
-  bool sw2;
+#define PIN_ESC_THROTTLE     6    // ESC Throttle Signal Pin (PWM)
+#define PIN_ESC_YAW          9    // ESC Yaw Signal Pin (PWM)
+#define PIN_ESC_PITCH        5    // ESC Pitch Signal Pin (PWM)
+#define PIN_ESC_ROLL         3    // ESC Roll Signal Pin (PWM)
+
+#define PIN_AUX_CH5          2    // Auxiliary Output 1 (Controlled by SW1)
+#define PIN_AUX_CH6          4    // Auxiliary Output 2 (Controlled by SW2)
+#define PIN_AUX_CH7          7    // Auxiliary Output 3 (Toggled by SW1/SW2 2-sec hold)
+
+// ==============================================================================
+// 2. TIMING & FAILSAFE CONFIGURATION
+// ==============================================================================
+#define FAILSAFE_TIMEOUT_MS  1000 // Disconnection threshold to activate failsafe (ms)
+#define HOLD_TOGGLE_TIME_MS  2000 // Switch hold duration to toggle CH7 state (ms)
+
+// ==============================================================================
+// 3. RADIO PROTOCOL & DATA STRUCTURE
+// ==============================================================================
+RF24 radio(PIN_RADIO_CE, PIN_RADIO_CSN);
+const byte RADIO_PIPE_ADDRESS[6] = "00001";
+
+struct __attribute__((packed)) RadioPacket {
+  uint16_t throttle;  // 1000 - 2000 us
+  uint16_t yaw;       // 1000 - 2000 us
+  uint16_t pitch;     // 1000 - 2000 us
+  uint16_t roll;      // 1000 - 2000 us
+  bool sw1;           // 0 or 1
+  bool sw2;           // 0 or 1
 };
+RadioPacket rxData;
 
-Data data;
-
-// =====================================================
-// ESC SERVOS
-// =====================================================
+// ESC / Servo Actuators
 Servo escThrottle;
 Servo escYaw;
 Servo escPitch;
 Servo escRoll;
 
-const int pinThrottle = 6;
-const int pinYaw      = 9;
-const int pinPitch    = 5;
-const int pinRoll     = 3;
-
-// =====================================================
-// AUXILIARY CHANNELS
-// =====================================================
-#define CH5_PIN 2  
-#define CH6_PIN 4  
-#define CH7_PIN 7  
-
-// =====================================================
-// FAILSAFE & STATE
-// =====================================================
+// Failsafe & Switch Tracking Variables
 unsigned long lastReceiveTime = 0;
-bool inFailsafe = false;
+bool inFailsafe               = false;
 
-bool prevSW1 = false;
-bool prevSW2 = false;
+bool prevSW1                  = false;
+bool prevSW2                  = false;
+unsigned long sw1PressStart   = 0;
+unsigned long sw2PressStart   = 0;
+bool sw1HoldTriggered         = false;
+bool sw2HoldTriggered         = false;
 
-unsigned long sw1PressStart = 0;
-unsigned long sw2PressStart = 0;
+bool ch7State                 = false;
 
-bool sw1HoldTriggered = false;
-bool sw2HoldTriggered = false;
-
-bool ch7State = false; 
-
-// =====================================================
-// RESET DATA
-// =====================================================
-void resetData() {
-  data.throttle = 1000;
-  data.yaw   = 1500;
-  data.pitch = 1500;
-  data.roll  = 1500;
-  data.sw1 = 0;
-  data.sw2 = 0;
+// ==============================================================================
+// 4. FAILSAFE DEFAULT VALUES
+// ==============================================================================
+void resetToFailsafeDefaults() {
+  rxData.throttle = 1000; // Zero throttle (Motor cutoff)
+  rxData.yaw      = 1500; // Center neutral
+  rxData.pitch    = 1500; // Center neutral
+  rxData.roll     = 1500; // Center neutral
+  rxData.sw1      = false;
+  rxData.sw2      = false;
 }
 
-// =====================================================
-// SETUP
-// =====================================================
+// ==============================================================================
+// 5. SETUP ROUTINE
+// ==============================================================================
 void setup() {
-  Serial.begin(115200); 
-  Serial.println(F("--- Drone Receiver (Servo Fixed & AutoAck Enabled) ---"));
-  
-  // ================= ESC ATTACH =================
-  escThrottle.attach(pinThrottle, 1000, 2000);
-  escYaw.attach(pinYaw, 1000, 2000);
-  escPitch.attach(pinPitch, 1000, 2000);
-  escRoll.attach(pinRoll, 1000, 2000);
+  Serial.begin(115200);
+  Serial.println(F("--- Universal RC Receiver V2 Initializing ---"));
 
-  // Initial arming signals
-  escThrottle.writeMicroseconds(1000);
-  escYaw.writeMicroseconds(1500);
-  escPitch.writeMicroseconds(1500);
-  escRoll.writeMicroseconds(1500);
+  // Attach ESCs with precise 1000us - 2000us limits (Standard 50Hz RC pulse)
+  escThrottle.attach(PIN_ESC_THROTTLE, 1000, 2000);
+  escYaw.attach(PIN_ESC_YAW,           1000, 2000);
+  escPitch.attach(PIN_ESC_PITCH,       1000, 2000);
+  escRoll.attach(PIN_ESC_ROLL,         1000, 2000);
 
-  // ================= AUX PINS =================
-  pinMode(CH5_PIN, OUTPUT);
-  pinMode(CH6_PIN, OUTPUT);
-  pinMode(CH7_PIN, OUTPUT);
+  // Initialize motor arming positions
+  resetToFailsafeDefaults();
+  escThrottle.writeMicroseconds(rxData.throttle);
+  escYaw.writeMicroseconds(rxData.yaw);
+  escPitch.writeMicroseconds(rxData.pitch);
+  escRoll.writeMicroseconds(rxData.roll);
 
-  digitalWrite(CH5_PIN, LOW);
-  digitalWrite(CH6_PIN, LOW);
-  digitalWrite(CH7_PIN, LOW);
+  // Configure Auxiliary Output Pins
+  pinMode(PIN_AUX_CH5, OUTPUT);
+  pinMode(PIN_AUX_CH6, OUTPUT);
+  pinMode(PIN_AUX_CH7, OUTPUT);
 
-  // ================= NRF24 =================
-  resetData();
+  digitalWrite(PIN_AUX_CH5, LOW);
+  digitalWrite(PIN_AUX_CH6, LOW);
+  digitalWrite(PIN_AUX_CH7, LOW);
+
+  // Initialize NRF24 Radio
   radio.begin();
-  radio.openReadingPipe(1, address); 
-  // রিসিভারের PA লেভেল HIGH রাখা হলো যাতে ACK প্যাকেট পাঠানোর সময় ন্যানোর ৩.৩V রেগুলেটরে চাপ না পড়ে
-  radio.setPALevel(RF24_PA_HIGH); 
+  radio.openReadingPipe(1, RADIO_PIPE_ADDRESS);
+  
+  // RF24_PA_HIGH provides optimal range while keeping 3.3V power rail ultra-stable
+  radio.setPALevel(RF24_PA_HIGH);
   radio.setDataRate(RF24_250KBPS);
-  radio.setAutoAck(true); // <--- FIXED: AutoAck Enable করা হলো ট্রান্সমিটারকে ফিডব্যাক দিতে
+  radio.setAutoAck(true); // Mandatory for hardware acknowledgement
   radio.startListening();
+
+  Serial.println(F("--- Receiver Ready: Listening for Transmitter Packets ---"));
 }
 
-// =====================================================
-// LOOP
-// =====================================================
+// ==============================================================================
+// 6. MAIN EXECUTION LOOP
+// ==============================================================================
 void loop() {
-  if (radio.available()) {
-    radio.read(&data, sizeof(data));
-    lastReceiveTime = millis();
+  unsigned long now = millis();
 
-    Serial.print(F("[RCV] T:")); Serial.print(data.throttle);
-    Serial.print(F(" | Y:"));    Serial.print(data.yaw);
-    Serial.print(F(" | P:"));    Serial.print(data.pitch);
-    Serial.print(F(" | R:"));    Serial.print(data.roll);
-    Serial.print(F(" | CH5:"));  Serial.print(data.sw1);
-    Serial.print(F(" | CH6:"));  Serial.print(data.sw2);
-    Serial.print(F(" | CH7:"));  Serial.println(ch7State);
-    
+  // Check for newly arrived radio packets
+  if (radio.available()) {
+    radio.read(&rxData, sizeof(rxData));
+    lastReceiveTime = now;
+
     if (inFailsafe) {
       inFailsafe = false;
-      Serial.println(F("[RCV] Signal Restored. Connected!"));
+      Serial.println(F("[RCV] Signal Restored: Connected!"));
     }
+
+    // Telemetry output to Serial Monitor
+    Serial.print(F("[RCV] T:")); Serial.print(rxData.throttle);
+    Serial.print(F(" | Y:"));   Serial.print(rxData.yaw);
+    Serial.print(F(" | P:"));   Serial.print(rxData.pitch);
+    Serial.print(F(" | R:"));   Serial.print(rxData.roll);
+    Serial.print(F(" | CH5:")); Serial.print(rxData.sw1);
+    Serial.print(F(" | CH6:")); Serial.print(rxData.sw2);
+    Serial.print(F(" | CH7:")); Serial.println(ch7State);
   }
 
-  // FAILSAFE
-  if (millis() - lastReceiveTime > 1000) {
-    resetData();
+  // Failsafe watchdog timer
+  if (now - lastReceiveTime > FAILSAFE_TIMEOUT_MS) {
     if (!inFailsafe) {
-      Serial.println(F("!!! WARNING: Failsafe Triggered! Signal Lost !!!"));
+      Serial.println(F("!!! WARNING: Signal Lost! Failsafe Activated !!!"));
+      inFailsafe = true;
     }
-    inFailsafe = true;
+    resetToFailsafeDefaults();
+
+    // Turn off auxiliary outputs in failsafe for safety
+    digitalWrite(PIN_AUX_CH5, LOW);
+    digitalWrite(PIN_AUX_CH6, LOW);
   }
 
-  // ESC OUTPUT using Servo.h for clean 50Hz PWM
-  escThrottle.writeMicroseconds(data.throttle);
-  escYaw.writeMicroseconds(data.yaw);
-  escPitch.writeMicroseconds(data.pitch);
-  escRoll.writeMicroseconds(data.roll);
+  // Write verified pulse width to ESCs
+  escThrottle.writeMicroseconds(rxData.throttle);
+  escYaw.writeMicroseconds(rxData.yaw);
+  escPitch.writeMicroseconds(rxData.pitch);
+  escRoll.writeMicroseconds(rxData.roll);
 
+  // Update auxiliary channels when connection is healthy
   if (!inFailsafe) {
-    digitalWrite(CH5_PIN, data.sw1 ? HIGH : LOW);
-    digitalWrite(CH6_PIN, data.sw2 ? HIGH : LOW);
+    digitalWrite(PIN_AUX_CH5, rxData.sw1 ? HIGH : LOW);
+    digitalWrite(PIN_AUX_CH6, rxData.sw2 ? HIGH : LOW);
 
-    // CH7 Hold Logic
-    if (data.sw1 && !prevSW1) {
-      sw1PressStart = millis();
+    // CH7 2-second hold-to-toggle logic for SW1
+    if (rxData.sw1 && !prevSW1) {
+      sw1PressStart = now;
       sw1HoldTriggered = false;
     }
-    if (data.sw1 && !sw1HoldTriggered) {
-      if (millis() - sw1PressStart >= 2000) {
+    if (rxData.sw1 && !sw1HoldTriggered) {
+      if (now - sw1PressStart >= HOLD_TOGGLE_TIME_MS) {
         ch7State = !ch7State;
-        digitalWrite(CH7_PIN, ch7State ? HIGH : LOW);
-        sw1HoldTriggered = true; 
-        Serial.print(F("[RCV] CH7 Toggled by SW1. State: ")); Serial.println(ch7State);
+        digitalWrite(PIN_AUX_CH7, ch7State ? HIGH : LOW);
+        sw1HoldTriggered = true;
+        Serial.print(F("[RCV] CH7 Toggled via SW1. New State: ")); 
+        Serial.println(ch7State);
       }
     }
-    prevSW1 = data.sw1;
+    prevSW1 = rxData.sw1;
 
-    if (data.sw2 && !prevSW2) {
-      sw2PressStart = millis();
+    // CH7 2-second hold-to-toggle logic for SW2
+    if (rxData.sw2 && !prevSW2) {
+      sw2PressStart = now;
       sw2HoldTriggered = false;
     }
-    if (data.sw2 && !sw2HoldTriggered) {
-      if (millis() - sw2PressStart >= 2000) {
+    if (rxData.sw2 && !sw2HoldTriggered) {
+      if (now - sw2PressStart >= HOLD_TOGGLE_TIME_MS) {
         ch7State = !ch7State;
-        digitalWrite(CH7_PIN, ch7State ? HIGH : LOW);
-        sw2HoldTriggered = true; 
-        Serial.print(F("[RCV] CH7 Toggled by SW2. State: ")); Serial.println(ch7State);
+        digitalWrite(PIN_AUX_CH7, ch7State ? HIGH : LOW);
+        sw2HoldTriggered = true;
+        Serial.print(F("[RCV] CH7 Toggled via SW2. New State: ")); 
+        Serial.println(ch7State);
       }
     }
-    prevSW2 = data.sw2;
+    prevSW2 = rxData.sw2;
   }
 }
