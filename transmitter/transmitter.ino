@@ -1,5 +1,13 @@
 // ==============================================================================
-//                    UNIVERSAL RC TRANSMITTER FIRMWARE - V5
+//                    UNIVERSAL RC TRANSMITTER FIRMWARE - V6
+// ==============================================================================
+// Features in V6:
+//   1. Solid Menu Navigation Audio: Extended Sound 7 from 40ms to 85ms and added
+//      zero-latency audio trigger after checkButtons(), completely eliminating
+//      intermittent sound dropouts during Submenu & Channel switching.
+//   2. Comprehensive Navigation: Added D4 double/triple-click channel switching
+//      while viewing Curves and Deadzone menus.
+//   3. Display Fix: Added 'S' uppercase character mapping in displayString().
 // ==============================================================================
 // Features in V5:
 //   1. Remote Receiver Serial Monitor Toggle: Clicking D5 6-times toggles remote
@@ -254,8 +262,8 @@ void updateBuzzer() {
       else { noTone(PIN_BUZZER); currentSoundType = 0; }
       break;
 
-    case 7: // Menu Navigation Sharp Click
-      if (elapsed < 40) { tone(PIN_BUZZER, 2800); } 
+    case 7: // Menu Navigation Sharp Click (85ms Solid & Crisp Tone)
+      if (elapsed < 85) { tone(PIN_BUZZER, 2800); } 
       else { noTone(PIN_BUZZER); currentSoundType = 0; }
       break;
 
@@ -412,6 +420,7 @@ void displayString(const char* str, bool showColon) {
         case 'H': data_segments[i] = 0x76; break; 
         case 'L': data_segments[i] = 0x38; break;
         case 'P': data_segments[i] = 0x73; break; 
+        case 'S': data_segments[i] = 0x6D; break;
         case 'U': data_segments[i] = 0x3E; break;
         default:  data_segments[i] = 0x00;
       }
@@ -749,6 +758,11 @@ void handleD4Action(int clicks, bool isHold) {
           applyPALevel();
         }
       }
+      else if (currentMainMenu == 1 && currentSubMenu > 0 && !isInsideEditing) {
+        // Double Click: Advance to next channel while viewing Curves / Deadzones
+        currentEditChannel = (currentEditChannel + 1) % 4;
+        triggerSound(7);
+      }
     }
     // Triple Click: Value Increment (Sound 3: Low to High pitch)
     else if (clicks == 3) { 
@@ -770,6 +784,11 @@ void handleD4Action(int clicks, bool isHold) {
           if (paLevelSetting < 3) paLevelSetting++;
           applyPALevel();
         }
+      }
+      else if (currentMainMenu == 1 && currentSubMenu > 0 && !isInsideEditing) {
+        // Triple Click: Return to previous channel while viewing Curves / Deadzones
+        currentEditChannel = (currentEditChannel - 1 + 4) % 4;
+        triggerSound(7);
       }
     }
   }
@@ -1044,6 +1063,7 @@ void loop() {
 
   // Process non-blocking buttons
   checkButtons();
+  updateBuzzer(); // Instant audio trigger: starts buzzer immediately with 0ms latency
 
   // --- SMART THROTTLE STICK SCROLLER FOR VALUE EDITING ---
   if (currentState == STATE_VALUE_EDIT && isInsideEditing) {

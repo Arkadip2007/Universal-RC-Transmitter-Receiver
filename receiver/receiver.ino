@@ -1,5 +1,5 @@
 // ==============================================================================
-//                    UNIVERSAL RC RECEIVER FIRMWARE - V5
+//                    UNIVERSAL RC RECEIVER FIRMWARE - V6
 // ==============================================================================
 // Hardware Architecture: Arduino Nano / Uno (ATmega328P)
 // Radio: NRF24L01+ 2.4GHz Transceiver (SPI) with AMS1117 3.3V Regulator
