@@ -46,7 +46,7 @@ Servo escRoll;
 #define AUX_LED 7
 
 // =====================================================
-// LED MODES
+// MODES
 // =====================================================
 
 enum LedMode {
@@ -63,7 +63,8 @@ enum LedMode {
   MODE_AUX_ON
 };
 
-LedMode currentMode = MODE_OFF;
+LedMode lightMode = MODE_OFF;
+LedMode auxMode   = MODE_OFF;
 
 // =====================================================
 // FAILSAFE
@@ -111,7 +112,6 @@ void clearLEDs() {
 
   digitalWrite(FRONT_LED, LOW);
   digitalWrite(BACK_LED, LOW);
-  digitalWrite(AUX_LED, LOW);
 }
 
 // =====================================================
@@ -127,7 +127,9 @@ void droneBlink(bool frontEnable, bool backEnable) {
 
   switch (state) {
 
-    // ================= FRONT FLASH 1 =================
+    // =================================================
+    // FRONT QUICK BLINK
+    // =================================================
 
     case 0:
 
@@ -141,7 +143,7 @@ void droneBlink(bool frontEnable, bool backEnable) {
 
     case 1:
 
-      if (now - timer >= 60) {
+      if (now - timer >= 70) {
 
         if (frontEnable)
           digitalWrite(FRONT_LED, LOW);
@@ -152,11 +154,13 @@ void droneBlink(bool frontEnable, bool backEnable) {
 
       break;
 
-    // ================= FRONT FLASH 2 =================
+    // =================================================
+    // WAIT 0.5 SEC
+    // =================================================
 
     case 2:
 
-      if (now - timer >= 80) {
+      if (now - timer >= 500) {
 
         if (frontEnable)
           digitalWrite(FRONT_LED, HIGH);
@@ -167,9 +171,13 @@ void droneBlink(bool frontEnable, bool backEnable) {
 
       break;
 
+    // =================================================
+    // FRONT SOLID ON
+    // =================================================
+
     case 3:
 
-      if (now - timer >= 60) {
+      if (now - timer >= 1500) {
 
         if (frontEnable)
           digitalWrite(FRONT_LED, LOW);
@@ -180,14 +188,16 @@ void droneBlink(bool frontEnable, bool backEnable) {
 
       break;
 
-    // ================= BACK FLASH 1 =================
+    // =================================================
+    // FRONT DOUBLE BLINK
+    // =================================================
 
     case 4:
 
-      if (now - timer >= 120) {
+      if (now - timer >= 60) {
 
-        if (backEnable)
-          digitalWrite(BACK_LED, HIGH);
+        if (frontEnable)
+          digitalWrite(FRONT_LED, HIGH);
 
         timer = now;
         state = 5;
@@ -199,8 +209,8 @@ void droneBlink(bool frontEnable, bool backEnable) {
 
       if (now - timer >= 60) {
 
-        if (backEnable)
-          digitalWrite(BACK_LED, LOW);
+        if (frontEnable)
+          digitalWrite(FRONT_LED, LOW);
 
         timer = now;
         state = 6;
@@ -208,14 +218,12 @@ void droneBlink(bool frontEnable, bool backEnable) {
 
       break;
 
-    // ================= BACK FLASH 2 =================
-
     case 6:
 
       if (now - timer >= 80) {
 
-        if (backEnable)
-          digitalWrite(BACK_LED, HIGH);
+        if (frontEnable)
+          digitalWrite(FRONT_LED, HIGH);
 
         timer = now;
         state = 7;
@@ -227,8 +235,8 @@ void droneBlink(bool frontEnable, bool backEnable) {
 
       if (now - timer >= 60) {
 
-        if (backEnable)
-          digitalWrite(BACK_LED, LOW);
+        if (frontEnable)
+          digitalWrite(FRONT_LED, LOW);
 
         timer = now;
         state = 8;
@@ -236,11 +244,55 @@ void droneBlink(bool frontEnable, bool backEnable) {
 
       break;
 
-    // ================= LONG PAUSE =================
+    // =================================================
+    // BACK DOUBLE BLINK
+    // =================================================
 
     case 8:
 
-      if (now - timer >= 2000) {
+      if (now - timer >= 100) {
+
+        if (backEnable)
+          digitalWrite(BACK_LED, HIGH);
+
+        timer = now;
+        state = 9;
+      }
+
+      break;
+
+    case 9:
+
+      if (now - timer >= 60) {
+
+        if (backEnable)
+          digitalWrite(BACK_LED, LOW);
+
+        timer = now;
+        state = 10;
+      }
+
+      break;
+
+    case 10:
+
+      if (now - timer >= 80) {
+
+        if (backEnable)
+          digitalWrite(BACK_LED, HIGH);
+
+        timer = now;
+        state = 11;
+      }
+
+      break;
+
+    case 11:
+
+      if (now - timer >= 60) {
+
+        if (backEnable)
+          digitalWrite(BACK_LED, LOW);
 
         timer = now;
         state = 0;
@@ -249,6 +301,78 @@ void droneBlink(bool frontEnable, bool backEnable) {
       break;
   }
 }
+
+// =================================================
+    // FRONT DOUBLE BLINK
+// =================================================
+
+void frontBlinkOnly() {
+
+  static unsigned long timer = 0;
+  static byte state = 0;
+
+  unsigned long now = millis();
+
+  switch (state) {
+
+    case 0:
+
+      digitalWrite(FRONT_LED, HIGH);
+
+      timer = now;
+      state = 1;
+
+      break;
+
+    case 1:
+
+      if (now - timer >= 60) {
+
+        digitalWrite(FRONT_LED, LOW);
+
+        timer = now;
+        state = 2;
+      }
+
+      break;
+
+    case 2:
+
+      if (now - timer >= 80) {
+
+        digitalWrite(FRONT_LED, HIGH);
+
+        timer = now;
+        state = 3;
+      }
+
+      break;
+
+    case 3:
+
+      if (now - timer >= 60) {
+
+        digitalWrite(FRONT_LED, LOW);
+
+        timer = now;
+        state = 4;
+      }
+
+      break;
+
+    case 4:
+
+      if (now - timer >= 500) {
+
+        timer = now;
+        state = 0;
+      }
+
+      break;
+  }
+}
+
+
 
 // =====================================================
 // AUX BLINK
@@ -270,60 +394,73 @@ void auxBlink() {
 }
 
 // =====================================================
-// HANDLE LED MODES
+// HANDLE MODES
 // =====================================================
 
 void updateLEDMode() {
 
-  switch (currentMode) {
+  // =================================================
+  // LIGHT MODES
+  // =================================================
+
+  switch (lightMode) {
 
     case MODE_OFF:
 
-      clearLEDs();
+      digitalWrite(FRONT_LED, LOW);
+      digitalWrite(BACK_LED, LOW);
+
       break;
 
     case MODE_FRONT_ON:
 
       digitalWrite(FRONT_LED, HIGH);
       digitalWrite(BACK_LED, LOW);
-      digitalWrite(AUX_LED, LOW);
+
       break;
 
     case MODE_FRONT_BLINK:
 
-      digitalWrite(AUX_LED, LOW);
+      frontBlinkOnly();
 
-      droneBlink(true, false);
       break;
 
     case MODE_ALL_ON:
 
       digitalWrite(FRONT_LED, HIGH);
       digitalWrite(BACK_LED, HIGH);
-      digitalWrite(AUX_LED, LOW);
+
       break;
 
     case MODE_ALL_BLINK:
 
+      droneBlink(true, true);
+
+      break;
+  }
+
+  // =================================================
+  // AUX MODES
+  // =================================================
+
+  switch (auxMode) {
+
+    case MODE_OFF:
+
       digitalWrite(AUX_LED, LOW);
 
-      droneBlink(true, true);
       break;
 
     case MODE_AUX_BLINK:
 
-      digitalWrite(FRONT_LED, LOW);
-      digitalWrite(BACK_LED, LOW);
-
       auxBlink();
+
       break;
 
     case MODE_AUX_ON:
 
-      digitalWrite(FRONT_LED, LOW);
-      digitalWrite(BACK_LED, LOW);
-
       digitalWrite(AUX_LED, HIGH);
+
       break;
   }
 }
@@ -354,6 +491,8 @@ void setup() {
   pinMode(AUX_LED, OUTPUT);
 
   clearLEDs();
+
+  digitalWrite(AUX_LED, LOW);
 
   // ================= NRF24 =================
 
@@ -396,6 +535,9 @@ void loop() {
   if (millis() - lastReceiveTime > 1000) {
 
     resetData();
+
+    lightMode = MODE_ALL_BLINK;
+    auxMode = MODE_AUX_BLINK;
   }
 
   // =================================================
@@ -423,13 +565,23 @@ void loop() {
 
     unsigned long pressTime = millis() - sw1PressStart;
 
+    // =================================================
     // HOLD
+    // =================================================
+
     if (pressTime >= 2000) {
 
-      currentMode = MODE_AUX_BLINK;
+      if (auxMode == MODE_AUX_BLINK)
+        auxMode = MODE_OFF;
+
+      else
+        auxMode = MODE_AUX_BLINK;
     }
 
+    // =================================================
     // NORMAL CLICK
+    // =================================================
+
     else {
 
       sw1Clicks++;
@@ -453,13 +605,23 @@ void loop() {
 
     unsigned long pressTime = millis() - sw2PressStart;
 
+    // =================================================
     // HOLD
+    // =================================================
+
     if (pressTime >= 2000) {
 
-      currentMode = MODE_AUX_ON;
+      if (auxMode == MODE_AUX_ON)
+        auxMode = MODE_OFF;
+
+      else
+        auxMode = MODE_AUX_ON;
     }
 
+    // =================================================
     // NORMAL CLICK
+    // =================================================
+
     else {
 
       sw2Clicks++;
@@ -478,17 +640,17 @@ void loop() {
 
     if (sw1Clicks == 1) {
 
-      currentMode = MODE_OFF;
+      lightMode = MODE_OFF;
     }
 
     else if (sw1Clicks == 2) {
 
-      currentMode = MODE_FRONT_ON;
+      lightMode = MODE_FRONT_ON;
     }
 
     else if (sw1Clicks >= 3) {
 
-      currentMode = MODE_FRONT_BLINK;
+      lightMode = MODE_FRONT_BLINK;
     }
 
     sw1Clicks = 0;
@@ -502,17 +664,17 @@ void loop() {
 
     if (sw2Clicks == 1) {
 
-      currentMode = MODE_OFF;
+      lightMode = MODE_OFF;
     }
 
     else if (sw2Clicks == 2) {
 
-      currentMode = MODE_ALL_ON;
+      lightMode = MODE_ALL_ON;
     }
 
     else if (sw2Clicks >= 3) {
 
-      currentMode = MODE_ALL_BLINK;
+      lightMode = MODE_ALL_BLINK;
     }
 
     sw2Clicks = 0;
