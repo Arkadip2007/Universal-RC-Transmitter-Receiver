@@ -1,11 +1,12 @@
 // ==============================================================================
-//                    UNIVERSAL RC TRANSMITTER FIRMWARE - V3
+//                    UNIVERSAL RC TRANSMITTER FIRMWARE - V4
 // ==============================================================================
 // Hardware Architecture: Arduino Nano / Uno (ATmega328P)
 // Display: TM1637 4-Digit 7-Segment Display Module
 // Radio: NRF24L01+ 2.4GHz Transceiver (SPI) with Auto-Ack
 // Audio: Passive / Active Buzzer with User-Calibrated Resonant Melodies
-// Controls: 2x Self-Centering Dual-Axis Joysticks, 2x Pushbuttons, 2x Switches
+// Features: Real-time Signal Quality Monitor (0-99%), Throttle Lockout Safety,
+//           Segment Blinking, Throttle Scroller, Dedicated Factory Reset Engine.
 // ==============================================================================
 
 #include <SPI.h>
@@ -47,12 +48,13 @@
 #define STICK_WAKEUP_THRESHOLD      60     // ADC deflection from center (512) to register wake-up
 #define VALUE_BLINK_INTERVAL_MS     400    // Blinking period for active editing digits (ms)
 #define SERIAL_PRINT_INTERVAL_MS    100    // Telemetry output rate (ms)
+#define LQI_SAMPLE_WINDOW           30     // Number of packet transmissions per Signal Quality calculation
 
-// Default System Values
+// Factory Default System Values
 #define DEFAULT_DEADZONE            25     // Factory default deadzone for all channels
 #define DEFAULT_CURVE               4      // Factory default curve (Linear 1:1)
-#define DEFAULT_PA_LEVEL            3      // Factory default RF power (MAX)
-#define DEFAULT_BRIGHTNESS          3      // Factory default display brightness
+#define DEFAULT_PA_LEVEL            1      // Factory default RF power (1: LOW)
+#define DEFAULT_BRIGHTNESS          3      // Factory default display brightness (Medium)
 
 // ==============================================================================
 // 3. UI DISPLAY STRINGS CONFIGURATION
@@ -64,14 +66,16 @@ const char STR_STATUS_SEARCH[]   = "----"; // Cold boot search screen (no prior 
 const char STR_STATUS_LOST[]     = "L05t"; // Flashing alert when receiver disconnects
 
 const char STR_MENU_CHANNELS[]   = "CH5E"; // Main Menu 1: Channel Calibration & Curves
-const char STR_MENU_RADIO[]      = "rAd1"; // Main Menu 2: Radio RF Output Power
+const char STR_MENU_RADIO[]      = "rAd1"; // Main Menu 2: Radio RF Output Power & Telemetry
 const char STR_MENU_ESC_CALIB[]  = "E5CC"; // Main Menu 3: Automatic ESC Calibration
 const char STR_MENU_FACTORY[]    = "FAct"; // Main Menu 4: Factory Reset to defaults
 
-const char STR_SUB_LIVE_VIEW[]   = "L1UE"; // Submenu 1: Real-time Live Stick/Switch Monitor
-const char STR_SUB_CURVES[]      = "CUrU"; // Submenu 2: Exponential Response Curves (1 to 7)
-const char STR_SUB_DEADZONE[]    = "dEAd"; // Submenu 3: Center Stick Deadzones (0 to 99)
-const char STR_SUB_RF_POWER[]    = "P_LE"; // Submenu 4: RF Power Level (PA_0 to PA_3)
+const char STR_SUB_LIVE_VIEW[]   = "L1UE"; // Submenu 1-1: Real-time Live Stick/Switch Monitor
+const char STR_SUB_CURVES[]      = "CUrU"; // Submenu 1-2: Exponential Response Curves (1 to 7)
+const char STR_SUB_DEADZONE[]    = "dEAd"; // Submenu 1-3: Center Stick Deadzones (0 to 99)
+
+const char STR_SUB_SIGNAL_QUAL[] = "S19n"; // Submenu 2-1: Signal Quality Monitor (0 to 99%)
+const char STR_SUB_RF_POWER[]    = "P_LE"; // Submenu 2-2: RF Power Level (PA_0 to PA_3)
 
 const char STR_ACTION_DONE[]     = "d0nE"; // Action successfully completed message
 
@@ -129,6 +133,11 @@ bool hasEverConnected         = false;
 unsigned long lastTxSuccessTime = 0;
 bool connectionLostBeepPlayed = false;
 
+// Signal Quality (LQI) Calculator
+byte lqiSampleCount           = 0;
+byte lqiSuccessCount          = 0;
+byte signalQualityPercent     = 0; // 0 to 99 %
+
 // Universal 5-Blink Temporary Lost Alert in Menus
 bool isMenuLostAlertActive    = false;
 unsigned long menuLostAlertStartTime = 0;
@@ -173,11 +182,12 @@ void updateDisplay();
 void applyPALevel();
 void loadSettingsFromEEPROM();
 void saveCurrentStateToEEPROM();
+void factoryResetDefaults();
 void runAutoEscCalibration();
 void triggerFactoryResetMode();
 
 // ==============================================================================
-// 7. AUDIO & BUZZER SYSTEM (EXACT ORIGINAL SOUNDS RESTORED)
+// 7. AUDIO & BUZZER SYSTEM (ORIGINAL USER CALIBRATED SOUNDS)
 // ==============================================================================
 void triggerSound(int soundType) {
   currentSoundType = soundType;
@@ -269,7 +279,7 @@ void updateBuzzer() {
     case 11: // Signal Lost Warning Alarm
       if (elapsed < 150) { tone(PIN_BUZZER, 800); }
       else if (elapsed < 300) { tone(PIN_BUZZER, 600); }
-      else if (elapsed < 500) { tone(PIN_BUZZER, 400); }
+      else if (elapsed < 450) { tone(PIN_BUZZER, 400); }
       else { noTone(PIN_BUZZER); currentSoundType = 0; }
       break;
 
@@ -288,7 +298,7 @@ void updateBuzzer() {
 }
 
 // ==============================================================================
-// 8. BUTTON CONTROLLER (RESTORED ACCURATE MULTI-CLICK & HOLD ENGINE)
+// 8. BUTTON CONTROLLER (MULTI-CLICK & REAL-TIME HOLD ENGINE)
 // ==============================================================================
 void checkButtons() {
   unsigned long currentTime = millis();
@@ -405,6 +415,7 @@ void displayString(const char* str, bool showColon) {
         case 'h': data_segments[i] = 0x74; break; 
         case 'n': data_segments[i] = 0x54; break;
         case 'o': data_segments[i] = 0x5C; break; 
+        case 'q': data_segments[i] = 0x67; break;
         case 'r': data_segments[i] = 0x50; break;
         case 't': data_segments[i] = 0x78; break;
         default:  data_segments[i] = 0x00;
@@ -420,7 +431,7 @@ void displayString(const char* str, bool showColon) {
   display.setSegments(data_segments);
 }
 
-// Helper to render live 4-channel percentages
+// Render live 4-channel percentages
 void renderLiveChannelView(bool showColon) {
   unsigned long now = millis();
   uint16_t pValue = txData.pitch;
@@ -466,7 +477,7 @@ void updateDisplay() {
       bool blinkOn = (alertElapsed % MENU_LOST_ALERT_CYCLE_MS) < (MENU_LOST_ALERT_CYCLE_MS / 2);
       if (blinkOn) displayString(STR_STATUS_LOST);
       else         displayString("    ");
-      return; // Temporarily overrides screen for exactly 5 blinks, then returns to menu!
+      return; 
     } else {
       isMenuLostAlertActive = false; // 5 Blinks completed: seamlessly restores previous view!
     }
@@ -515,13 +526,15 @@ void updateDisplay() {
         else if (currentSubMenu == 2) displayString(STR_SUB_DEADZONE); 
       }
       else if (currentMainMenu == 2) {
-             if (currentSubMenu == 0) displayString(STR_SUB_RF_POWER); 
+             if (currentSubMenu == 0) displayString(STR_SUB_SIGNAL_QUAL); // S19n (Signal Quality)
+        else if (currentSubMenu == 1) displayString(STR_SUB_RF_POWER);    // P_LE (Power Level)
       }
       break;
 
     case STATE_VALUE_EDIT: {
       bool editBlinkPhase = (now % VALUE_BLINK_INTERVAL_MS) < (VALUE_BLINK_INTERVAL_MS / 2);
 
+      // --- CHANNEL SUBMENUS ---
       if (currentMainMenu == 1 && currentSubMenu == 0) { 
         // Live raw/percentage channel view
         int rawVal = 0;
@@ -576,8 +589,36 @@ void updateDisplay() {
         segs[1] |= 0x80; // colon separator
         display.setSegments(segs);
       }
+
+      // --- RADIO SUBMENUS ---
       else if (currentMainMenu == 2 && currentSubMenu == 0) { 
-        // RF Power view: e.g. "PA_3"
+        // Smart Dynamic Antenna Signal Bar:
+        // Strong (> -64 dBm / High Quality): Two bars '||' (0x36)
+        // Weak (< -64 dBm / Range dropping): Single bar ' |' (0x06)
+        // Lost / Disconnected: Zero bars '  ' (0x00)
+        uint8_t segs[4];
+        segs[0] = 0x6D; // 'S'
+
+        byte sqVal = isConnected ? signalQualityPercent : 0;
+        
+        if (!isConnected || sqVal == 0) {
+          segs[1] = 0x00; // 0 Bars: Disconnected / Lost
+        } else {
+          // Hardware -64 dBm RPD threshold + packet health check
+          bool isStrong = radio.testRPD() || (sqVal >= 65);
+          if (isStrong) {
+            segs[1] = 0x36; // 2 Bars: Strong signal (||)
+          } else {
+            segs[1] = 0x06; // 1 Bar: Weak signal ( | )
+          }
+        }
+
+        segs[2] = display.encodeDigit(sqVal / 10);
+        segs[3] = display.encodeDigit(sqVal % 10);
+        display.setSegments(segs);
+      }
+      else if (currentMainMenu == 2 && currentSubMenu == 1) { 
+        // RF Power view: e.g. "PA_1"
         uint8_t segs[4];
         segs[0] = 0x73; // 'P'
         segs[1] = 0x77; // 'A'
@@ -594,7 +635,6 @@ void updateDisplay() {
 // 11. NAVIGATION & ACTION HANDLERS
 // ==============================================================================
 void handleD4Action(int clicks, bool isHold) {
-  // If 5-blink alert is running, clicking D4 immediately dismisses it
   if (isMenuLostAlertActive) {
     isMenuLostAlertActive = false;
   }
@@ -632,12 +672,13 @@ void handleD4Action(int clicks, bool isHold) {
       isRawDataMode = false; 
       triggerSound(1); 
     }
-    else if (currentMainMenu == 1) {
+    else if (currentMainMenu == 1) { // 3 Submenus for Channels
       if (clicks == 2) { currentSubMenu = (currentSubMenu + 1) % 3; triggerSound(7); } 
       else if (clicks == 3) { currentSubMenu = (currentSubMenu - 1 + 3) % 3; triggerSound(7); } 
     }
-    else if (currentMainMenu == 2) {
-      if (clicks == 2 || clicks == 3) triggerSound(7); 
+    else if (currentMainMenu == 2) { // 2 Submenus for Radio: S19n and P_LE
+      if (clicks == 2) { currentSubMenu = (currentSubMenu + 1) % 2; triggerSound(7); } 
+      else if (clicks == 3) { currentSubMenu = (currentSubMenu - 1 + 2) % 2; triggerSound(7); } 
     }
   } 
   else if (currentState == STATE_VALUE_EDIT) {
@@ -655,12 +696,19 @@ void handleD4Action(int clicks, bool isHold) {
     }
 
     if (clicks == 1) { 
+      // Channels Live View toggle
       if (currentMainMenu == 1 && currentSubMenu == 0) {
         if (currentEditChannel <= 3) { 
           isRawDataMode = !isRawDataMode; 
           triggerSound(1); 
         } 
-      } else { 
+      } 
+      // Signal Quality view is read-only
+      else if (currentMainMenu == 2 && currentSubMenu == 0) {
+        triggerSound(7);
+      }
+      // Settings Edit Mode Toggle
+      else { 
         if (!isInsideEditing) { 
           isInsideEditing = true; 
           triggerSound(1); // Enter edit mode (blinking starts)
@@ -688,7 +736,7 @@ void handleD4Action(int clicks, bool isHold) {
         else if (currentMainMenu == 1 && currentSubMenu == 2) { 
           if (deadzoneSettings[currentEditChannel] > 0) deadzoneSettings[currentEditChannel]--;
         }
-        else if (currentMainMenu == 2 && currentSubMenu == 0) { 
+        else if (currentMainMenu == 2 && currentSubMenu == 1) { // PA Level Decrement
           if (paLevelSetting > 0) paLevelSetting--;
           applyPALevel();
         }
@@ -710,7 +758,7 @@ void handleD4Action(int clicks, bool isHold) {
         else if (currentMainMenu == 1 && currentSubMenu == 2) { 
           if (deadzoneSettings[currentEditChannel] < 99) deadzoneSettings[currentEditChannel]++;
         }
-        else if (currentMainMenu == 2 && currentSubMenu == 0) { 
+        else if (currentMainMenu == 2 && currentSubMenu == 1) { // PA Level Increment
           if (paLevelSetting < 3) paLevelSetting++;
           applyPALevel();
         }
@@ -824,6 +872,20 @@ void runAutoEscCalibration() {
   currentState = STATE_HOME_LOOP;
 }
 
+// Explicit Factory Defaults Restorer
+void factoryResetDefaults() {
+  for (int i = 0; i < 4; i++) {
+    curveSettings[i]    = DEFAULT_CURVE;      // Linear (4)
+    deadzoneSettings[i] = DEFAULT_DEADZONE;   // 25
+  }
+  displayBrightness     = DEFAULT_BRIGHTNESS; // 3
+  paLevelSetting        = DEFAULT_PA_LEVEL;   // 1 (LOW)
+
+  saveCurrentStateToEEPROM();
+  display.setBrightness(displayBrightness);
+  applyPALevel();
+}
+
 void triggerFactoryResetMode() {
   unsigned long start = millis();
   while(millis() - start < 5000) {
@@ -837,11 +899,10 @@ void triggerFactoryResetMode() {
     }
 
     if (!digitalRead(PIN_BTN_D4)) { // Confirm Reset
-      for(int i = 0; i < 11; i++) EEPROM.write(i, 0xFF); 
+      factoryResetDefaults();
       displayString(STR_ACTION_DONE);
-      triggerSound(8); 
+      triggerSound(8); // Success sound
       delay(1000); 
-      loadSettingsFromEEPROM(); 
       break;
     }
 
@@ -894,6 +955,7 @@ void saveCurrentStateToEEPROM() {
     EEPROM.update(EE_ADDR_CURVE_BASE + i, curveSettings[i]);
     EEPROM.update(EE_ADDR_DEAD_BASE + i, deadzoneSettings[i]);
   }
+  EEPROM.update(EE_ADDR_BRIGHT, displayBrightness);
   EEPROM.update(EE_ADDR_PALEVEL, paLevelSetting);
 }
 
@@ -905,7 +967,7 @@ void setup() {
   pinMode(PIN_BTN_D4, INPUT_PULLUP);
   pinMode(PIN_BTN_D5, INPUT_PULLUP);
 
-  display.setBrightness(3);
+  display.setBrightness(DEFAULT_BRIGHTNESS);
   displayString(STR_BOOT_LOGO, true);
   
   radio.begin();
@@ -923,7 +985,6 @@ void loop() {
   unsigned long currentMillis = millis();
 
   // --- BOOT SEQUENCE PROTECTION ---
-  // During the first 1000ms, allow the user's boot melody to finish completely!
   if (currentState == STATE_BOOT) {
     if (currentMillis - bootTimer >= 1000) {
       currentState = STATE_HOME_LOOP;
@@ -931,7 +992,7 @@ void loop() {
     }
     updateDisplay();
     updateBuzzer();
-    return; // Do not send radio packets or interrupt boot theme!
+    return;
   }
 
   // Read analog self-centering joysticks
@@ -971,7 +1032,7 @@ void loop() {
         else if (currentMainMenu == 1 && currentSubMenu == 2) { // Deadzones (0 to 99)
           if (deadzoneSettings[currentEditChannel] < 99) deadzoneSettings[currentEditChannel]++;
         }
-        else if (currentMainMenu == 2 && currentSubMenu == 0) { // PA Level (0 to 3)
+        else if (currentMainMenu == 2 && currentSubMenu == 1) { // PA Level (0 to 3)
           if (paLevelSetting < 3) { paLevelSetting++; applyPALevel(); }
         }
       }
@@ -985,7 +1046,7 @@ void loop() {
         else if (currentMainMenu == 1 && currentSubMenu == 2) { // Deadzones (0 to 99)
           if (deadzoneSettings[currentEditChannel] > 0) deadzoneSettings[currentEditChannel]--;
         }
-        else if (currentMainMenu == 2 && currentSubMenu == 0) { // PA Level (0 to 3)
+        else if (currentMainMenu == 2 && currentSubMenu == 1) { // PA Level (0 to 3)
           if (paLevelSetting > 0) { paLevelSetting--; applyPALevel(); }
         }
       }
@@ -1002,7 +1063,6 @@ void loop() {
     lastStickActivityTime = currentMillis;
     liveStickOverrideActive = true;
   } else {
-    // 15 seconds without stick movement drops back to Lost warning or Search view
     if (currentMillis - lastStickActivityTime >= STICK_IDLE_TIMEOUT_MS) {
       liveStickOverrideActive = false;
     }
@@ -1017,12 +1077,22 @@ void loop() {
       Serial.print(F("PI: "));  Serial.print(txData.pitch);    Serial.print(F(" | "));
       Serial.print(F("RO: "));  Serial.print(txData.roll);     Serial.print(F(" | "));
       Serial.print(F("SW1: ")); Serial.print(txData.sw1 ? F("HIGH") : F("LOW")); Serial.print(F(" | "));
-      Serial.print(F("SW2: ")); Serial.println(txData.sw2 ? F("HIGH") : F("LOW"));
+      Serial.print(F("SW2: ")); Serial.print(txData.sw2 ? F("HIGH") : F("LOW")); Serial.print(F(" | "));
+      Serial.print(F("SQ: "));  Serial.print(signalQualityPercent); Serial.println(F("%"));
     }
   }
 
-  // --- RADIO TRANSMISSION ---
+  // --- RADIO TRANSMISSION & SIGNAL QUALITY CALCULATOR ---
   bool txSuccess = radio.write(&txData, sizeof(txData));
+
+  // Rolling Packet Delivery Calculator (0-99%)
+  lqiSampleCount++;
+  if (txSuccess) lqiSuccessCount++;
+  if (lqiSampleCount >= LQI_SAMPLE_WINDOW) {
+    signalQualityPercent = (lqiSuccessCount * 99) / LQI_SAMPLE_WINDOW;
+    lqiSampleCount = 0;
+    lqiSuccessCount = 0;
+  }
 
   // --- CONNECTION & FAILSAFE STATE MACHINE ---
   if (txSuccess) {
@@ -1038,6 +1108,7 @@ void loop() {
     // Signal dropout threshold: 500ms without ACK
     if (isConnected && (currentMillis - lastTxSuccessTime > 500)) {
       isConnected = false;
+      signalQualityPercent = 0;
 
       // Trigger 5-blink temporary alert for any active screen/menu
       isMenuLostAlertActive = true;
