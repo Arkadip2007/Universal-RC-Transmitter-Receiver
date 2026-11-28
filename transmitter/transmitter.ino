@@ -1,10 +1,11 @@
 // ==============================================================================
-//                    UNIVERSAL RC TRANSMITTER FIRMWARE - V2
+//                    UNIVERSAL RC TRANSMITTER FIRMWARE - V3
 // ==============================================================================
 // Hardware Architecture: Arduino Nano / Uno (ATmega328P)
-// Display: TM1637 4-Digit 7-Segment Module
-// Radio: NRF24L01+ 2.4GHz Transceiver (SPI)
-// Audio: Passive/Active Buzzer with Non-Blocking Audio Engine
+// Display: TM1637 4-Digit 7-Segment Display Module
+// Radio: NRF24L01+ 2.4GHz Transceiver (SPI) with Auto-Ack
+// Audio: Passive / Active Buzzer with User-Calibrated Resonant Melodies
+// Controls: 2x Self-Centering Dual-Axis Joysticks, 2x Pushbuttons, 2x Switches
 // ==============================================================================
 
 #include <SPI.h>
@@ -18,16 +19,16 @@
 // ==============================================================================
 #define PIN_DISPLAY_CLK     6       // TM1637 Display Clock line
 #define PIN_DISPLAY_DIO     7       // TM1637 Display Data line
-#define PIN_BTN_D4          4       // D4 Pushbutton: Menu navigation & value editor
-#define PIN_BTN_D5          5       // D5 Pushbutton: Quick Home, channel select & brightness
-#define PIN_SWITCH_1        2       // SW1: 2-Position Auxiliary Toggle Switch
-#define PIN_SWITCH_2        3       // SW2: 2-Position Auxiliary Toggle Switch
+#define PIN_BTN_D4          4       // D4 Pushbutton: Menu navigation & edit mode
+#define PIN_BTN_D5          5       // D5 Pushbutton: Universal Home, channel select, brightness
+#define PIN_SWITCH_1        2       // SW1: Auxiliary 2-Position Toggle Switch
+#define PIN_SWITCH_2        3       // SW2: Auxiliary 2-Position Toggle Switch
 #define PIN_BUZZER          8       // Buzzer output pin (Tone generation)
 
-#define PIN_ANALOG_THROTTLE A3      // Throttle Stick Potentiometer
-#define PIN_ANALOG_YAW      A2      // Yaw Stick Potentiometer
-#define PIN_ANALOG_PITCH    A1      // Pitch Stick Potentiometer
-#define PIN_ANALOG_ROLL     A0      // Roll Stick Potentiometer
+#define PIN_ANALOG_THROTTLE A3      // Throttle Stick Potentiometer (Self-centering)
+#define PIN_ANALOG_YAW      A2      // Yaw Stick Potentiometer (Self-centering)
+#define PIN_ANALOG_PITCH    A1      // Pitch Stick Potentiometer (Self-centering)
+#define PIN_ANALOG_ROLL     A0      // Roll Stick Potentiometer (Self-centering)
 
 #define PIN_RADIO_CE        9       // NRF24 Chip Enable
 #define PIN_RADIO_CSN       10      // NRF24 Chip Select Not
@@ -35,33 +36,42 @@
 // ==============================================================================
 // 2. TIMING & BUTTON CONFIGURATION
 // ==============================================================================
-#define BTN_HOLD_TIME_MS            650    // Time required to register a Hold/Long-Press (ms)
-#define BTN_MULTI_CLICK_WINDOW_MS   360    // Window to detect Double/Triple Clicks (ms)
-#define BTN_DEBOUNCE_MS             25     // Noise suppression filter time (ms)
+#define BTN_HOLD_TIME_MS            650    // Time required for Back Hold action (ms)
+#define BTN_MULTI_CLICK_WINDOW_MS   350    // Window to detect Double / Triple Clicks (ms)
 
-#define IDLE_STANDBY_TIMEOUT_MS     3500   // Idle duration before standby screensaver starts (ms)
-#define SEARCH_FALLBACK_TIMEOUT_MS  3500   // Search duration before standalone home screen shows (ms)
-#define CONNECT_CONFIRM_HOLD_MS     600    // Solid colon display time upon connection (ms)
-#define SERIAL_PRINT_INTERVAL_MS    100    // Telemetry output refresh rate (ms)
+#define MENU_LOST_ALERT_CYCLES      5      // Number of times L05t blinks when signal lost in menus
+#define MENU_LOST_ALERT_CYCLE_MS    500    // Duration per blink cycle (250ms ON / 250ms OFF)
+#define STICK_IDLE_TIMEOUT_MS       15000  // 15-Second inactivity timeout to restore Lost / Search display (ms)
+
+#define STICK_SCROLL_INTERVAL_MS    220    // Auto-scroll rate when throttle is pushed up/down (ms)
+#define STICK_WAKEUP_THRESHOLD      60     // ADC deflection from center (512) to register wake-up
+#define VALUE_BLINK_INTERVAL_MS     400    // Blinking period for active editing digits (ms)
+#define SERIAL_PRINT_INTERVAL_MS    100    // Telemetry output rate (ms)
+
+// Default System Values
+#define DEFAULT_DEADZONE            25     // Factory default deadzone for all channels
+#define DEFAULT_CURVE               4      // Factory default curve (Linear 1:1)
+#define DEFAULT_PA_LEVEL            3      // Factory default RF power (MAX)
+#define DEFAULT_BRIGHTNESS          3      // Factory default display brightness
 
 // ==============================================================================
 // 3. UI DISPLAY STRINGS CONFIGURATION
 // Centralized list of all 4-digit labels shown on the TM1637 display.
 // Edit these strings directly to customize your user interface labels.
 // ==============================================================================
-const char STR_BOOT_LOGO[]       = "0__0"; // Startup boot animation logo
-const char STR_STATUS_SEARCH[]   = "----"; // Standby status and cold boot search screen
-const char STR_STATUS_LOST[]     = "L05t"; // Flashing signal lost warning screen
+const char STR_BOOT_LOGO[]       = "0__0"; // Splash screen displayed on power on
+const char STR_STATUS_SEARCH[]   = "----"; // Cold boot search screen (no prior connection)
+const char STR_STATUS_LOST[]     = "L05t"; // Flashing alert when receiver disconnects
 
-const char STR_MENU_CHANNELS[]   = "CH5E"; // Main Menu 1: Channel Settings
-const char STR_MENU_RADIO[]      = "rAd1"; // Main Menu 2: Radio RF Configuration
+const char STR_MENU_CHANNELS[]   = "CH5E"; // Main Menu 1: Channel Calibration & Curves
+const char STR_MENU_RADIO[]      = "rAd1"; // Main Menu 2: Radio RF Output Power
 const char STR_MENU_ESC_CALIB[]  = "E5CC"; // Main Menu 3: Automatic ESC Calibration
 const char STR_MENU_FACTORY[]    = "FAct"; // Main Menu 4: Factory Reset to defaults
 
 const char STR_SUB_LIVE_VIEW[]   = "L1UE"; // Submenu 1: Real-time Live Stick/Switch Monitor
-const char STR_SUB_CURVES[]      = "CUrU"; // Submenu 2: Exponential Response Curve Setup
-const char STR_SUB_DEADZONE[]    = "dEAd"; // Submenu 3: Center Stick Deadzone Setup
-const char STR_SUB_RF_POWER[]    = "P_LE"; // Submenu 4: RF Output Power Level Setup
+const char STR_SUB_CURVES[]      = "CUrU"; // Submenu 2: Exponential Response Curves (1 to 7)
+const char STR_SUB_DEADZONE[]    = "dEAd"; // Submenu 3: Center Stick Deadzones (0 to 99)
+const char STR_SUB_RF_POWER[]    = "P_LE"; // Submenu 4: RF Power Level (PA_0 to PA_3)
 
 const char STR_ACTION_DONE[]     = "d0nE"; // Action successfully completed message
 
@@ -108,10 +118,10 @@ int currentEditChannel = 0;  // Selected channel (0:TH, 1:YA, 2:PI, 3:RO)
 bool isInsideEditing   = false; 
 bool isRawDataMode     = false;
 
-byte curveSettings[4];       // Exponential curve profiles (1: sharp to 7: smooth)
-byte deadzoneSettings[4];    // Center stick noise filters (0 to 99)
-byte displayBrightness = 3;  // Brightness level (0 to 7)
-byte paLevelSetting    = 3;  // RF Power: 0=MIN, 1=LOW, 2=HIGH, 3=MAX
+byte curveSettings[4]    = {DEFAULT_CURVE, DEFAULT_CURVE, DEFAULT_CURVE, DEFAULT_CURVE};
+byte deadzoneSettings[4] = {DEFAULT_DEADZONE, DEFAULT_DEADZONE, DEFAULT_DEADZONE, DEFAULT_DEADZONE};
+byte displayBrightness   = DEFAULT_BRIGHTNESS;
+byte paLevelSetting      = DEFAULT_PA_LEVEL;
 
 // Connection State Tracking
 bool isConnected              = false;
@@ -119,18 +129,16 @@ bool hasEverConnected         = false;
 unsigned long lastTxSuccessTime = 0;
 bool connectionLostBeepPlayed = false;
 
-// Startup Search Tracking
-bool isSearching              = true;
-unsigned long searchStartTime = 0;
-bool waitingAckDisplayClear   = false;
-unsigned long connectAckTime  = 0;
+// Universal 5-Blink Temporary Lost Alert in Menus
+bool isMenuLostAlertActive    = false;
+unsigned long menuLostAlertStartTime = 0;
 
-// Idle Screensaver Tracking
-bool isIdleStandby            = false;
-unsigned long lastUserActivityTime = 0;
-uint16_t lastRawThrottle      = 0;
-bool lastSW1State             = false;
-bool lastSW2State             = false;
+// Home Screen Stick Activity Override (15-Second Inactivity Timeout)
+bool liveStickOverrideActive  = false;
+unsigned long lastStickActivityTime = 0;
+
+// Throttle Stick Auto-Scroll Tracking
+unsigned long lastStickScrollTime = 0;
 
 // Timing variables
 unsigned long bootTimer       = 0;
@@ -138,17 +146,15 @@ bool isSerialActive           = false;
 unsigned long lastSerialPrint = 0; 
 
 // Button State Machine Tracking
-bool d4RawPressed             = false;
-bool d4HoldTriggered          = false;
-unsigned long d4PressStartTime= 0;
+bool d4Pressed                = false;
+unsigned long d4PressTime     = 0;
 int d4ClickCount              = 0;
-unsigned long lastD4ReleaseTime= 0;
+unsigned long lastD4Check     = 0;
 
-bool d5RawPressed             = false;
-bool d5HoldTriggered          = false;
-unsigned long d5PressStartTime= 0;
+bool d5Pressed                = false;
+unsigned long d5PressTime     = 0;
 int d5ClickCount              = 0;
-unsigned long lastD5ReleaseTime= 0;
+unsigned long lastD5Check     = 0;
 
 // Audio Engine Tracking
 int currentSoundType          = 0;
@@ -162,6 +168,7 @@ void handleD4Action(int clicks, bool isHold);
 void handleD5Action(int clicks, bool isHold);
 uint16_t processChannel(uint16_t rawVal, byte chIndex);
 void displayString(const char* str, bool showColon = false);
+void renderLiveChannelView(bool showColon);
 void updateDisplay();
 void applyPALevel();
 void loadSettingsFromEEPROM();
@@ -170,7 +177,7 @@ void runAutoEscCalibration();
 void triggerFactoryResetMode();
 
 // ==============================================================================
-// 7. AUDIO & BUZZER SYSTEM (NON-BLOCKING)
+// 7. AUDIO & BUZZER SYSTEM (EXACT ORIGINAL SOUNDS RESTORED)
 // ==============================================================================
 void triggerSound(int soundType) {
   currentSoundType = soundType;
@@ -182,66 +189,68 @@ void updateBuzzer() {
   unsigned long elapsed = now - soundStartTime;
 
   switch(currentSoundType) {
-    case 0: 
+    case 0: // No sound
       noTone(PIN_BUZZER); 
       break;
 
-    case 1: // Short Confirmation Pip
+    case 1: // D4 Single Click (3-step rising resonance tone)
       if (elapsed < 30) { tone(PIN_BUZZER, 2000); }
       else if (elapsed < 70) { tone(PIN_BUZZER, 2500); } 
       else if (elapsed < 110) { tone(PIN_BUZZER, 3000); } 
       else { noTone(PIN_BUZZER); currentSoundType = 0; }
       break;
 
-    case 2: // Value Decrement / Low Pitch Click
+    case 2: // Value & Brightness DECREASE (High to Low: 4000Hz -> Gap -> 600Hz)
       if (elapsed < 50) { tone(PIN_BUZZER, 4000); }
       else if (elapsed < 100) { noTone(PIN_BUZZER); } 
       else if (elapsed < 150) { tone(PIN_BUZZER, 600); }
       else { noTone(PIN_BUZZER); currentSoundType = 0; }
       break;
 
-    case 3: // Value Increment / High Pitch Click
+    case 3: // Value & Brightness INCREASE (Low to High: 600Hz -> Gap -> 4000Hz)
       if (elapsed < 50) { tone(PIN_BUZZER, 600); }
       else if (elapsed < 100) { noTone(PIN_BUZZER); } 
       else if (elapsed < 150) { tone(PIN_BUZZER, 4000); }
       else { noTone(PIN_BUZZER); currentSoundType = 0; }
       break;
 
-    case 4: // Navigation Back / Cancel Thud
+    case 4: // D4 Hold Click / Long Press Back (Heavy to Sharp Alert)
       if (elapsed < 200) { tone(PIN_BUZZER, 900); }
       else if (elapsed < 400) { tone(PIN_BUZZER, 2500); }
       else { noTone(PIN_BUZZER); currentSoundType = 0; }
       break;
 
-    case 5: // Boot Up Melodic Fanfare
-      if (elapsed < 100) { tone(PIN_BUZZER, 1047); }    
-      else if (elapsed < 200) { tone(PIN_BUZZER, 1319); } 
-      else if (elapsed < 300) { tone(PIN_BUZZER, 1568); } 
-      else if (elapsed < 450) { tone(PIN_BUZZER, 2093); } 
-      else if (elapsed < 650) { tone(PIN_BUZZER, 2637); } 
+    case 5: // PREMIUM STARTING BOOT THEME (Original 5-Step Masterpiece)
+      if (elapsed < 100) { tone(PIN_BUZZER, 1047); }      // Note C6
+      else if (elapsed < 200) { tone(PIN_BUZZER, 1319); } // Note E6
+      else if (elapsed < 300) { tone(PIN_BUZZER, 1568); } // Note G6
+      else if (elapsed < 450) { tone(PIN_BUZZER, 2093); } // Note C7 (High Peak)
+      else if (elapsed < 650) { tone(PIN_BUZZER, 2637); } // Note E7 Sustained
       else { noTone(PIN_BUZZER); currentSoundType = 0; }
       break;
 
-    case 6: // Quick Home Transition Beep
+    case 6: // D5 Single Click (Double Beep Style)
       if (elapsed < 30) { tone(PIN_BUZZER, 2400); }
       else if (elapsed < 60) { noTone(PIN_BUZZER); }     
       else if (elapsed < 90) { tone(PIN_BUZZER, 2400); }  
       else { noTone(PIN_BUZZER); currentSoundType = 0; }
       break;
 
-    case 7: // Menu Forward Tick
+    case 7: // Menu Navigation Sharp Click
       if (elapsed < 40) { tone(PIN_BUZZER, 2800); } 
       else { noTone(PIN_BUZZER); currentSoundType = 0; }
       break;
 
-    case 8: // EEPROM Save Success Chime
-      if (elapsed < 80) { tone(PIN_BUZZER, 900); }      
+    case 8: // Settings Save Successful (User-praised 3-step EEPROM chime)
+      if (elapsed < 70) { tone(PIN_BUZZER, 1300); }      
       else if (elapsed < 120) { noTone(PIN_BUZZER); }    
-      else if (elapsed < 220) { tone(PIN_BUZZER, 3500); }
+      else if (elapsed < 200) { tone(PIN_BUZZER, 2600); }
+      else if (elapsed < 250) { noTone(PIN_BUZZER); }
+      else if (elapsed < 350) { tone(PIN_BUZZER, 3500); }
       else { noTone(PIN_BUZZER); currentSoundType = 0; }
       break;
 
-    case 9: // Serial Port Activated
+    case 9: // Serial Port Activated (3-Step Boost Sound)
       if (elapsed < 40) { tone(PIN_BUZZER, 1200); }
       else if (elapsed < 60) { noTone(PIN_BUZZER); }
       else if (elapsed < 100) { tone(PIN_BUZZER, 2200); }
@@ -250,7 +259,7 @@ void updateBuzzer() {
       else { noTone(PIN_BUZZER); currentSoundType = 0; }
       break;
 
-    case 10: // Serial Port Deactivated
+    case 10: // Serial Port Deactivated (Downward Sound)
       if (elapsed < 60) { tone(PIN_BUZZER, 3200); }
       else if (elapsed < 100) { noTone(PIN_BUZZER); }
       else if (elapsed < 250) { tone(PIN_BUZZER, 1000); } 
@@ -264,73 +273,70 @@ void updateBuzzer() {
       else { noTone(PIN_BUZZER); currentSoundType = 0; }
       break;
 
-    case 12: // Signal Connected Happy Chime
-      if (elapsed < 100) { tone(PIN_BUZZER, 2000); }
-      else if (elapsed < 200) { tone(PIN_BUZZER, 3000); }
+    case 12: // Receiver Connected Chime (Ascending Arpeggio)
+      if (elapsed < 80) { tone(PIN_BUZZER, 1319); }       // E6
+      else if (elapsed < 160) { tone(PIN_BUZZER, 1760); } // A6
+      else if (elapsed < 280) { tone(PIN_BUZZER, 2637); } // E7
+      else { noTone(PIN_BUZZER); currentSoundType = 0; }
+      break;
+
+    case 13: // Throttle Auto-Scroll Tick
+      if (elapsed < 25) { tone(PIN_BUZZER, 2200); }
       else { noTone(PIN_BUZZER); currentSoundType = 0; }
       break;
   }
 }
 
 // ==============================================================================
-// 8. BUTTON CONTROLLER (REAL-TIME HOLD & MULTI-CLICK ENGINE)
+// 8. BUTTON CONTROLLER (RESTORED ACCURATE MULTI-CLICK & HOLD ENGINE)
 // ==============================================================================
 void checkButtons() {
-  unsigned long now = millis();
-  bool d4Current = !digitalRead(PIN_BTN_D4);
-  bool d5Current = !digitalRead(PIN_BTN_D5);
+  unsigned long currentTime = millis();
+  bool d4State = !digitalRead(PIN_BTN_D4);
+  bool d5State = !digitalRead(PIN_BTN_D5);
 
   // ---------- BUTTON D4 PROCESSING ----------
-  if (d4Current && !d4RawPressed) {
-    d4RawPressed = true;
-    d4HoldTriggered = false;
-    d4PressStartTime = now;
-  }
-  else if (d4Current && d4RawPressed) {
-    // Check for Hold trigger DURING press (Fast response, no release wait required)
-    if (!d4HoldTriggered && (now - d4PressStartTime >= BTN_HOLD_TIME_MS)) {
-      d4HoldTriggered = true;
-      d4ClickCount = 0; // Cancel pending multi-clicks
-      handleD4Action(0, true);
-    }
-  }
-  else if (!d4Current && d4RawPressed) {
-    d4RawPressed = false;
-    // Register as click only if hold was not already executed
-    if (!d4HoldTriggered && (now - d4PressStartTime >= BTN_DEBOUNCE_MS)) {
-      d4ClickCount++;
-      lastD4ReleaseTime = now;
+  if (d4State && !d4Pressed) { 
+    d4Pressed = true; 
+    d4PressTime = currentTime; 
+  } 
+  else if (!d4State && d4Pressed) {
+    d4Pressed = false;
+    unsigned long pressDuration = currentTime - d4PressTime;
+    if (pressDuration >= BTN_HOLD_TIME_MS) { 
+      handleD4Action(0, true); 
+      d4ClickCount = 0; 
+    } 
+    else { 
+      d4ClickCount++; 
+      lastD4Check = currentTime; 
     }
   }
 
-  // Multi-click execution after time window closes
-  if (d4ClickCount > 0 && (now - lastD4ReleaseTime >= BTN_MULTI_CLICK_WINDOW_MS) && !d4RawPressed) {
+  if (d4ClickCount > 0 && (currentTime - lastD4Check >= BTN_MULTI_CLICK_WINDOW_MS) && !d4Pressed) {
     handleD4Action(d4ClickCount, false);
     d4ClickCount = 0;
   }
 
   // ---------- BUTTON D5 PROCESSING ----------
-  if (d5Current && !d5RawPressed) {
-    d5RawPressed = true;
-    d5HoldTriggered = false;
-    d5PressStartTime = now;
-  }
-  else if (d5Current && d5RawPressed) {
-    if (!d5HoldTriggered && (now - d5PressStartTime >= BTN_HOLD_TIME_MS)) {
-      d5HoldTriggered = true;
-      d5ClickCount = 0;
-      handleD5Action(0, true);
-    }
-  }
-  else if (!d5Current && d5RawPressed) {
-    d5RawPressed = false;
-    if (!d5HoldTriggered && (now - d5PressStartTime >= BTN_DEBOUNCE_MS)) {
-      d5ClickCount++;
-      lastD5ReleaseTime = now;
+  if (d5State && !d5Pressed) { 
+    d5Pressed = true; 
+    d5PressTime = currentTime; 
+  } 
+  else if (!d5State && d5Pressed) {
+    d5Pressed = false;
+    unsigned long pressDuration = currentTime - d5PressTime;
+    if (pressDuration >= BTN_HOLD_TIME_MS) { 
+      handleD5Action(0, true); 
+      d5ClickCount = 0; 
+    } 
+    else { 
+      d5ClickCount++; 
+      lastD5Check = currentTime; 
     }
   }
 
-  if (d5ClickCount > 0 && (now - lastD5ReleaseTime >= BTN_MULTI_CLICK_WINDOW_MS) && !d5RawPressed) {
+  if (d5ClickCount > 0 && (currentTime - lastD5Check >= BTN_MULTI_CLICK_WINDOW_MS) && !d5Pressed) {
     handleD5Action(d5ClickCount, false);
     d5ClickCount = 0;
   }
@@ -348,16 +354,15 @@ uint16_t processChannel(uint16_t rawVal, byte chIndex) {
     filteredRaw = 512;
   }
 
-  // Calculate exponential curve factor
   float k = 1.0;
   switch (curveMode) {
-    case 1: k = 3.3; break; // Highly aggressive response
+    case 1: k = 3.3; break; // Highly aggressive
     case 2: k = 2.8; break;
     case 3: k = 2.3; break;
-    case 4: k = 1.0; break; // Linear 1:1 response
+    case 4: k = 1.0; break; // Linear 1:1
     case 5: k = 0.6; break;
     case 6: k = 0.4; break;
-    case 7: k = 0.3; break; // Super smooth cinematic response
+    case 7: k = 0.3; break; // Smooth cinematic
   }
 
   float normX = (float)filteredRaw / 1023.0;
@@ -415,6 +420,34 @@ void displayString(const char* str, bool showColon) {
   display.setSegments(data_segments);
 }
 
+// Helper to render live 4-channel percentages
+void renderLiveChannelView(bool showColon) {
+  unsigned long now = millis();
+  uint16_t pValue = txData.pitch;
+  uint16_t rValue = txData.roll;
+  uint16_t tValue = txData.throttle;
+  uint16_t yValue = txData.yaw;
+
+  int pPct = map(pValue, 1000, 2000, 0, 99);
+  int rPct = map(rValue, 1000, 2000, 0, 99);
+  int tPct = map(tValue, 1000, 2000, 0, 99);
+  int yPct = map(yValue, 1000, 2000, 0, 99);
+
+  uint8_t infoSegments[4];
+  infoSegments[0] = display.encodeDigit(pPct / 10);
+  infoSegments[1] = display.encodeDigit(rPct / 10);
+  infoSegments[2] = display.encodeDigit(tPct / 10);
+  infoSegments[3] = display.encodeDigit(yPct / 10);
+
+  bool blinkOn = (now % 500) < 250;
+  if (!digitalRead(PIN_SWITCH_1) && blinkOn) { infoSegments[2] = 0x00; infoSegments[3] = 0x00; }
+  if (!digitalRead(PIN_SWITCH_2) && blinkOn) { infoSegments[0] = 0x00; infoSegments[1] = 0x00; }
+
+  if (showColon) infoSegments[1] |= 0x80;
+
+  display.setSegments(infoSegments);
+}
+
 void updateDisplay() {
   unsigned long now = millis();
   char buf[5];
@@ -424,57 +457,50 @@ void updateDisplay() {
     return;
   }
 
-  // 1. Cold boot searching screen (Blinks colon until receiver is discovered)
-  if (isSearching && (currentState == STATE_HOME_LOOP && currentMainMenu == 0)) {
-    if (waitingAckDisplayClear) {
-      displayString(STR_STATUS_SEARCH, true); // Solid colon confirms connection established
+  // 1. UNIVERSAL 5-BLINK TEMPORARY LOST ALERT (Shown everywhere when signal drops)
+  if (isMenuLostAlertActive) {
+    unsigned long alertElapsed = now - menuLostAlertStartTime;
+    unsigned long totalAlertDuration = (unsigned long)MENU_LOST_ALERT_CYCLES * MENU_LOST_ALERT_CYCLE_MS;
+
+    if (alertElapsed < totalAlertDuration) {
+      bool blinkOn = (alertElapsed % MENU_LOST_ALERT_CYCLE_MS) < (MENU_LOST_ALERT_CYCLE_MS / 2);
+      if (blinkOn) displayString(STR_STATUS_LOST);
+      else         displayString("    ");
+      return; // Temporarily overrides screen for exactly 5 blinks, then returns to menu!
     } else {
-      bool colonBlink = (now % 1000) < 500;
-      displayString(STR_STATUS_SEARCH, colonBlink);
+      isMenuLostAlertActive = false; // 5 Blinks completed: seamlessly restores previous view!
     }
-    return;
   }
 
-  // 2. Signal lost warning screen (Blinks L05t with alert audio)
-  if (hasEverConnected && !isConnected && (currentState == STATE_HOME_LOOP && currentMainMenu == 0)) {
-    bool blinkOn = (now % 1000) < 500;
-    if (blinkOn) displayString(STR_STATUS_LOST);
-    else         displayString("    ");
-    return;
+  // 2. DISCONNECTED BEHAVIOR ON MAIN HOME SCREEN (currentMainMenu == 0)
+  if (!isConnected && (currentState == STATE_HOME_LOOP && currentMainMenu == 0)) {
+    // If user is actively moving sticks: show Live Values view!
+    if (liveStickOverrideActive) {
+      renderLiveChannelView(false); // Colon OFF because receiver is disconnected
+      return;
+    }
+
+    // After 15 seconds of stick inactivity:
+    if (hasEverConnected) {
+      // Connected before and now lost: Blinks L05t continuously!
+      bool blinkOn = (now % 1000) < 500;
+      if (blinkOn) displayString(STR_STATUS_LOST);
+      else         displayString("    ");
+      return;
+    } else {
+      // Never connected since boot: Shows ---- (Search view, NOT L05t!)
+      displayString(STR_STATUS_SEARCH, false);
+      return;
+    }
   }
 
-  // 3. Idle standby screensaver (Shows solid colon when connected and untouched)
-  if (isConnected && isIdleStandby) {
-    displayString(STR_STATUS_SEARCH, true);
-    return;
-  }
-
-  // 4. Standard UI state rendering
+  // 3. STANDARD UI STATE RENDERING
   switch (currentState) {
     case STATE_HOME_LOOP:
       if (currentMainMenu == 0) {
-        // Live 4-Channel percentage view (Pitch, Roll, Throttle, Yaw)
-        uint16_t pValue = txData.pitch;
-        uint16_t rValue = txData.roll;
-        uint16_t tValue = txData.throttle;
-        uint16_t yValue = txData.yaw;
-
-        int pPct = map(pValue, 1000, 2000, 0, 99);
-        int rPct = map(rValue, 1000, 2000, 0, 99);
-        int tPct = map(tValue, 1000, 2000, 0, 99);
-        int yPct = map(yValue, 1000, 2000, 0, 99);
-
-        uint8_t infoSegments[4];
-        infoSegments[0] = display.encodeDigit(pPct / 10);
-        infoSegments[1] = display.encodeDigit(rPct / 10);
-        infoSegments[2] = display.encodeDigit(tPct / 10);
-        infoSegments[3] = display.encodeDigit(yPct / 10);
-
-        bool blinkOn = (now % 500) < 250;
-        if (!digitalRead(PIN_SWITCH_1) && blinkOn) { infoSegments[2] = 0x00; infoSegments[3] = 0x00; }
-        if (!digitalRead(PIN_SWITCH_2) && blinkOn) { infoSegments[0] = 0x00; infoSegments[1] = 0x00; }
-
-        display.setSegments(infoSegments);
+        // Connected Live View: Colon blinks like a heartbeat!
+        bool colonBlink = (now % 1000) < 500;
+        renderLiveChannelView(colonBlink);
       }
       else if (currentMainMenu == 1) displayString(STR_MENU_CHANNELS);
       else if (currentMainMenu == 2) displayString(STR_MENU_RADIO); 
@@ -493,8 +519,11 @@ void updateDisplay() {
       }
       break;
 
-    case STATE_VALUE_EDIT:
+    case STATE_VALUE_EDIT: {
+      bool editBlinkPhase = (now % VALUE_BLINK_INTERVAL_MS) < (VALUE_BLINK_INTERVAL_MS / 2);
+
       if (currentMainMenu == 1 && currentSubMenu == 0) { 
+        // Live raw/percentage channel view
         int rawVal = 0;
         int processedValue = 0;
         int percentage = 0;
@@ -521,18 +550,43 @@ void updateDisplay() {
         }
       }
       else if (currentMainMenu == 1 && currentSubMenu == 1) { 
-        sprintf(buf, "c%d %d", currentEditChannel + 1, curveSettings[currentEditChannel]);
-        displayString(buf, true);
+        // Exponential Curves view: e.g. "c1 4"
+        uint8_t segs[4];
+        segs[0] = 0x58; // 'c'
+        segs[1] = display.encodeDigit(currentEditChannel + 1);
+        segs[2] = 0x00; // blank
+        segs[3] = (isInsideEditing && editBlinkPhase) ? 0x00 : display.encodeDigit(curveSettings[currentEditChannel]);
+        segs[1] |= 0x80; // colon separator
+        display.setSegments(segs);
       }
       else if (currentMainMenu == 1 && currentSubMenu == 2) { 
-        sprintf(buf, "d%d%02d", currentEditChannel + 1, deadzoneSettings[currentEditChannel]);
-        displayString(buf, true);
+        // Deadzone view: e.g. "d125"
+        uint8_t segs[4];
+        segs[0] = 0x5E; // 'd'
+        segs[1] = display.encodeDigit(currentEditChannel + 1);
+        
+        byte dzVal = deadzoneSettings[currentEditChannel];
+        if (isInsideEditing && editBlinkPhase) {
+          segs[2] = 0x00; // blink active value digits
+          segs[3] = 0x00;
+        } else {
+          segs[2] = display.encodeDigit(dzVal / 10);
+          segs[3] = display.encodeDigit(dzVal % 10);
+        }
+        segs[1] |= 0x80; // colon separator
+        display.setSegments(segs);
       }
       else if (currentMainMenu == 2 && currentSubMenu == 0) { 
-        sprintf(buf, "PA_%d", paLevelSetting);
-        displayString(buf);
+        // RF Power view: e.g. "PA_3"
+        uint8_t segs[4];
+        segs[0] = 0x73; // 'P'
+        segs[1] = 0x77; // 'A'
+        segs[2] = 0x08; // '_'
+        segs[3] = (isInsideEditing && editBlinkPhase) ? 0x00 : display.encodeDigit(paLevelSetting);
+        display.setSegments(segs);
       }
       break;
+    }
   }
 }
 
@@ -540,35 +594,27 @@ void updateDisplay() {
 // 11. NAVIGATION & ACTION HANDLERS
 // ==============================================================================
 void handleD4Action(int clicks, bool isHold) {
-  // Dismiss cold search screen immediately on button interaction
-  if (isSearching) {
-    isSearching = false;
-    waitingAckDisplayClear = false;
+  // If 5-blink alert is running, clicking D4 immediately dismisses it
+  if (isMenuLostAlertActive) {
+    isMenuLostAlertActive = false;
   }
 
   if (currentState == STATE_HOME_LOOP) {
-    if (isHold) {
-      // Reserved for future quick-actions
-      return;
-    }
+    if (isHold) return;
 
     if (clicks == 1) {
-      // Single click on Home enters Channels menu directly (Zero lockouts)
-      if (currentMainMenu == 0) { 
-        currentMainMenu = 1; 
-        currentState = STATE_SUB_MENU; 
-        currentSubMenu = 0; 
-        triggerSound(1); 
-      }
+      if (currentMainMenu == 0) return; // Keep home loop stable
       else if (currentMainMenu == 1) { currentState = STATE_SUB_MENU; currentSubMenu = 0; triggerSound(1); }
       else if (currentMainMenu == 2) { currentState = STATE_SUB_MENU; currentSubMenu = 0; triggerSound(1); }
       else if (currentMainMenu == 3) { triggerSound(1); runAutoEscCalibration(); } 
       else if (currentMainMenu == 4) { triggerSound(1); triggerFactoryResetMode(); } 
     }
+    // Main Menu Double Click: Advance to next menu with Sound 7
     else if (clicks == 2) { 
       currentMainMenu = (currentMainMenu + 1) % 5; 
       triggerSound(7); 
     } 
+    // Main Menu Triple Click: Return to previous menu with Sound 7
     else if (clicks == 3) { 
       currentMainMenu = (currentMainMenu - 1 + 5) % 5; 
       triggerSound(7); 
@@ -576,7 +622,6 @@ void handleD4Action(int clicks, bool isHold) {
   } 
   else if (currentState == STATE_SUB_MENU) {
     if (isHold) { 
-      // Responsive hold exits back to Home Loop
       currentState = STATE_HOME_LOOP; 
       triggerSound(4); 
     } 
@@ -598,13 +643,11 @@ void handleD4Action(int clicks, bool isHold) {
   else if (currentState == STATE_VALUE_EDIT) {
     if (isHold) {
       if (isInsideEditing) { 
-        // Hold cancels unsaved edit, reloads previous EEPROM value
         isInsideEditing = false;
         loadSettingsFromEEPROM(); 
         triggerSound(4); 
       } 
       else { 
-        // Hold exits back to Submenu
         currentState = STATE_SUB_MENU; 
         triggerSound(4); 
       }
@@ -620,15 +663,16 @@ void handleD4Action(int clicks, bool isHold) {
       } else { 
         if (!isInsideEditing) { 
           isInsideEditing = true; 
-          triggerSound(1); // Enter edit mode
+          triggerSound(1); // Enter edit mode (blinking starts)
         } 
         else { 
           saveCurrentStateToEEPROM(); 
-          isInsideEditing = false; 
-          triggerSound(8); // Save success chime
+          isInsideEditing = false; // Save and exit edit mode (blinking stops)
+          triggerSound(8); // Saved successfully!
         }
       }
     }
+    // Double Click: Value Decrement (Sound 2: High to Low pitch)
     else if (clicks == 2) { 
       if (currentMainMenu == 1 && currentSubMenu == 0) { 
         currentEditChannel = (currentEditChannel + 1) % 6;
@@ -636,7 +680,7 @@ void handleD4Action(int clicks, bool isHold) {
         triggerSound(7);
       } 
       else if (isInsideEditing) { 
-        triggerSound(2);
+        triggerSound(2); // High to Low Decrement Sound
         if (currentMainMenu == 1 && currentSubMenu == 1) { 
           if (curveSettings[currentEditChannel] > 1) curveSettings[currentEditChannel]--;
           else curveSettings[currentEditChannel] = 7;
@@ -650,14 +694,15 @@ void handleD4Action(int clicks, bool isHold) {
         }
       }
     }
+    // Triple Click: Value Increment (Sound 3: Low to High pitch)
     else if (clicks == 3) { 
       if (currentMainMenu == 1 && currentSubMenu == 0) { 
         currentEditChannel = (currentEditChannel - 1 + 6) % 6;
         isRawDataMode = false; 
         triggerSound(7);
-      }
+      } 
       else if (isInsideEditing) { 
-        triggerSound(3);
+        triggerSound(3); // Low to High Increment Sound
         if (currentMainMenu == 1 && currentSubMenu == 1) { 
           if (curveSettings[currentEditChannel] < 7) curveSettings[currentEditChannel]++;
           else curveSettings[currentEditChannel] = 1;
@@ -675,10 +720,8 @@ void handleD4Action(int clicks, bool isHold) {
 }
 
 void handleD5Action(int clicks, bool isHold) {
-  // Dismiss cold search screen immediately on D5 click
-  if (isSearching) {
-    isSearching = false;
-    waitingAckDisplayClear = false;
+  if (isMenuLostAlertActive) {
+    isMenuLostAlertActive = false;
   }
 
   // Value Edit Channel Switching
@@ -708,13 +751,13 @@ void handleD5Action(int clicks, bool isHold) {
     if (displayBrightness > 0) displayBrightness--;
     display.setBrightness(displayBrightness); 
     EEPROM.update(EE_ADDR_BRIGHT, displayBrightness); 
-    triggerSound(2); 
+    triggerSound(2); // High to low sound
   }
   else if (clicks == 3) { 
     if (displayBrightness < 7) displayBrightness++;
     display.setBrightness(displayBrightness); 
     EEPROM.update(EE_ADDR_BRIGHT, displayBrightness); 
-    triggerSound(3); 
+    triggerSound(3); // Low to high sound
   }
   else if (clicks == 5) {
     if (!isSerialActive) { 
@@ -733,7 +776,6 @@ void handleD5Action(int clicks, bool isHold) {
 // 12. SPECIAL MODES (ESC CALIBRATION, FACTORY RESET)
 // ==============================================================================
 void runAutoEscCalibration() {
-  // High Throttle Phase with Emergency D5 Abort
   for (int i = 5; i > 0; i--) {
     char frame[5];
     sprintf(frame, "H--%d", i); 
@@ -760,7 +802,6 @@ void runAutoEscCalibration() {
     }
   }
 
-  // Low Throttle Phase
   for (int i = 2; i > 0; i--) {
     char frame[5]; 
     sprintf(frame, "L--%d", i);
@@ -830,23 +871,22 @@ void applyPALevel() {
 void loadSettingsFromEEPROM() {
   for(int i = 0; i < 4; i++) {
     curveSettings[i] = EEPROM.read(EE_ADDR_CURVE_BASE + i);
-    if (curveSettings[i] > 7 || curveSettings[i] == 0) curveSettings[i] = 4; // Default: Linear
+    if (curveSettings[i] > 7 || curveSettings[i] == 0) curveSettings[i] = DEFAULT_CURVE;
 
     deadzoneSettings[i] = EEPROM.read(EE_ADDR_DEAD_BASE + i);
-    if (deadzoneSettings[i] > 99) deadzoneSettings[i] = 20; // Default: 20
+    if (deadzoneSettings[i] > 99 || deadzoneSettings[i] == 0) deadzoneSettings[i] = DEFAULT_DEADZONE;
   }
 
   displayBrightness = EEPROM.read(EE_ADDR_BRIGHT);
-  if (displayBrightness > 7) displayBrightness = 3;
+  if (displayBrightness > 7) displayBrightness = DEFAULT_BRIGHTNESS;
   display.setBrightness(displayBrightness);
   
   paLevelSetting = EEPROM.read(EE_ADDR_PALEVEL);
-  if (paLevelSetting > 3) paLevelSetting = 3; 
+  if (paLevelSetting > 3) paLevelSetting = DEFAULT_PA_LEVEL; 
   applyPALevel();
   
   radio.setDataRate(RF24_250KBPS); 
-  // Retry delay 2750us (10) with 3 attempts ensures robust ACK packet captures
-  radio.setRetries(10, 3); 
+  radio.setRetries(10, 3); // 2750us delay, 3 retries
 }
 
 void saveCurrentStateToEEPROM() {
@@ -876,13 +916,25 @@ void setup() {
   loadSettingsFromEEPROM(); 
   bootTimer = millis();
   currentState = STATE_BOOT;
-  triggerSound(5); // Play boot melody
+  triggerSound(5); // Original 5-Step Boot Melody starts playing!
 }
 
 void loop() {
   unsigned long currentMillis = millis();
 
-  // Read raw analog stick values
+  // --- BOOT SEQUENCE PROTECTION ---
+  // During the first 1000ms, allow the user's boot melody to finish completely!
+  if (currentState == STATE_BOOT) {
+    if (currentMillis - bootTimer >= 1000) {
+      currentState = STATE_HOME_LOOP;
+      lastStickActivityTime = currentMillis;
+    }
+    updateDisplay();
+    updateBuzzer();
+    return; // Do not send radio packets or interrupt boot theme!
+  }
+
+  // Read analog self-centering joysticks
   uint16_t rawTH = analogRead(PIN_ANALOG_THROTTLE);
   uint16_t rawYA = 1023 - analogRead(PIN_ANALOG_YAW);
   uint16_t rawPI = 1023 - analogRead(PIN_ANALOG_PITCH);
@@ -890,63 +942,69 @@ void loop() {
   bool curSW1    = !digitalRead(PIN_SWITCH_1);
   bool curSW2    = !digitalRead(PIN_SWITCH_2);
 
-  // Apply deadzones and curves to channels
-  txData.throttle = processChannel(rawTH, 0);
-  txData.yaw      = processChannel(rawYA, 1);
-  txData.pitch    = processChannel(rawPI, 2);
-  txData.roll     = processChannel(rawRO, 3);
-  txData.sw1      = curSW1;
-  txData.sw2      = curSW2;
+  // Safety protection: In menu modes, lock throttle to 1000 so motors never spin
+  if (currentState == STATE_HOME_LOOP && currentMainMenu == 0) {
+    txData.throttle = processChannel(rawTH, 0);
+  } else {
+    txData.throttle = 1000; // Safe disarm value during settings navigation
+  }
 
-  // Process non-blocking button state machines
+  txData.yaw   = processChannel(rawYA, 1);
+  txData.pitch = processChannel(rawPI, 2);
+  txData.roll  = processChannel(rawRO, 3);
+  txData.sw1   = curSW1;
+  txData.sw2   = curSW2;
+
+  // Process non-blocking buttons
   checkButtons();
 
-  // --- SMART USER ACTIVITY DETECTION ---
-  bool userActive = false;
+  // --- SMART THROTTLE STICK SCROLLER FOR VALUE EDITING ---
+  if (currentState == STATE_VALUE_EDIT && isInsideEditing) {
+    if (currentMillis - lastStickScrollTime >= STICK_SCROLL_INTERVAL_MS) {
+      if (rawTH > 750) { // Throttle pushed UP
+        lastStickScrollTime = currentMillis;
+        triggerSound(13); // Soft tick
 
-  int dzYaw   = max((int)deadzoneSettings[1], 15);
-  int dzPitch = max((int)deadzoneSettings[2], 15);
-  int dzRoll  = max((int)deadzoneSettings[3], 15);
+        if (currentMainMenu == 1 && currentSubMenu == 1) { // Curves (1 to 7)
+          if (curveSettings[currentEditChannel] < 7) curveSettings[currentEditChannel]++;
+        }
+        else if (currentMainMenu == 1 && currentSubMenu == 2) { // Deadzones (0 to 99)
+          if (deadzoneSettings[currentEditChannel] < 99) deadzoneSettings[currentEditChannel]++;
+        }
+        else if (currentMainMenu == 2 && currentSubMenu == 0) { // PA Level (0 to 3)
+          if (paLevelSetting < 3) { paLevelSetting++; applyPALevel(); }
+        }
+      }
+      else if (rawTH < 270) { // Throttle pushed DOWN
+        lastStickScrollTime = currentMillis;
+        triggerSound(13); // Soft tick
 
-  if (abs((int)rawYA - 512) > dzYaw)   userActive = true;
-  if (abs((int)rawPI - 512) > dzPitch) userActive = true;
-  if (abs((int)rawRO - 512) > dzRoll)  userActive = true;
-
-  if (abs((int)rawTH - (int)lastRawThrottle) > 20) {
-    userActive = true;
-    lastRawThrottle = rawTH;
-  }
-
-  if (curSW1 != lastSW1State) {
-    userActive = true;
-    lastSW1State = curSW1;
-  }
-  if (curSW2 != lastSW2State) {
-    userActive = true;
-    lastSW2State = curSW2;
-  }
-
-  if (d4RawPressed || d5RawPressed || d4ClickCount > 0 || d5ClickCount > 0) {
-    userActive = true;
-  }
-
-  if (userActive) {
-    lastUserActivityTime = currentMillis;
-    if (isIdleStandby) {
-      isIdleStandby = false; // Wake up immediately on interaction
+        if (currentMainMenu == 1 && currentSubMenu == 1) { // Curves (1 to 7)
+          if (curveSettings[currentEditChannel] > 1) curveSettings[currentEditChannel]--;
+        }
+        else if (currentMainMenu == 1 && currentSubMenu == 2) { // Deadzones (0 to 99)
+          if (deadzoneSettings[currentEditChannel] > 0) deadzoneSettings[currentEditChannel]--;
+        }
+        else if (currentMainMenu == 2 && currentSubMenu == 0) { // PA Level (0 to 3)
+          if (paLevelSetting > 0) { paLevelSetting--; applyPALevel(); }
+        }
+      }
     }
-    if (isSearching && !waitingAckDisplayClear) {
-      isSearching = false; // Bypass cold search on user interaction
-    }
+  }
+
+  // --- STICK ACTIVITY DETECTION FOR HOME SCREEN OVERRIDE (15-SECOND INACTIVITY) ---
+  bool stickActive = (abs((int)rawYA - 512) > STICK_WAKEUP_THRESHOLD) ||
+                     (abs((int)rawPI - 512) > STICK_WAKEUP_THRESHOLD) ||
+                     (abs((int)rawRO - 512) > STICK_WAKEUP_THRESHOLD) ||
+                     (abs((int)rawTH - 512) > STICK_WAKEUP_THRESHOLD);
+
+  if (stickActive || curSW1 || curSW2) {
+    lastStickActivityTime = currentMillis;
+    liveStickOverrideActive = true;
   } else {
-    // Search fallback: Drop to standalone home after timeout if untouched
-    if (isSearching && !waitingAckDisplayClear && (currentMillis - searchStartTime >= SEARCH_FALLBACK_TIMEOUT_MS)) {
-      isSearching = false;
-    }
-
-    // Screensaver: Activate when connected and left idle for timeout
-    if (isConnected && !isSearching && (currentMillis - lastUserActivityTime >= IDLE_STANDBY_TIMEOUT_MS)) {
-      isIdleStandby = true;
+    // 15 seconds without stick movement drops back to Lost warning or Search view
+    if (currentMillis - lastStickActivityTime >= STICK_IDLE_TIMEOUT_MS) {
+      liveStickOverrideActive = false;
     }
   }
 
@@ -966,53 +1024,30 @@ void loop() {
   // --- RADIO TRANSMISSION ---
   bool txSuccess = radio.write(&txData, sizeof(txData));
 
-  // Boot timer completion transition
-  if (currentState == STATE_BOOT && (currentMillis - bootTimer >= 1000)) {
-    currentState = STATE_HOME_LOOP;
-    lastUserActivityTime = currentMillis;
-    searchStartTime = currentMillis;
-
-    if (txSuccess) {
-      // Receiver was already active: Go directly to Home without searching screen
-      isConnected = true;
-      hasEverConnected = true;
-      isSearching = false;
-      waitingAckDisplayClear = false;
-    } else {
-      isSearching = true;
-    }
-  }
-
   // --- CONNECTION & FAILSAFE STATE MACHINE ---
   if (txSuccess) {
     if (!isConnected) {
       isConnected = true;
       hasEverConnected = true;
       connectionLostBeepPlayed = false;
-      triggerSound(12); // Found connection chime
-
-      if (isSearching) {
-        waitingAckDisplayClear = true;
-        connectAckTime = currentMillis;
-      }
+      isMenuLostAlertActive = false; // Dismiss any alert on reconnection
+      triggerSound(12);              // Receiver Connected Chime
     }
     lastTxSuccessTime = currentMillis;
   } else {
     // Signal dropout threshold: 500ms without ACK
     if (isConnected && (currentMillis - lastTxSuccessTime > 500)) {
       isConnected = false;
-      isIdleStandby = false;
+
+      // Trigger 5-blink temporary alert for any active screen/menu
+      isMenuLostAlertActive = true;
+      menuLostAlertStartTime = currentMillis;
+
       if (!connectionLostBeepPlayed) {
         triggerSound(11); // Signal lost warning
         connectionLostBeepPlayed = true;
       }
     }
-  }
-
-  // Connection confirmation solid colon duration
-  if (waitingAckDisplayClear && (currentMillis - connectAckTime >= CONNECT_CONFIRM_HOLD_MS)) {
-    waitingAckDisplayClear = false;
-    isSearching = false;
   }
 
   updateDisplay();
