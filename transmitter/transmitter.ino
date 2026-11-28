@@ -11,7 +11,9 @@
 #define BTN_D5   5       // Home / Brightness Button
 #define SW1_PIN  2       // Digital Switch 1
 #define SW2_PIN  3       // Digital Switch 2
-#define BUZZER   8       // Custom Audio Buzzer Pin
+#define BUZZER   8       
+
+// Custom Audio Buzzer Pin
 
 // Analog Pins
 #define PIN_THROTTLE A3
@@ -20,7 +22,8 @@
 #define PIN_ROLL     A0
 
 // ================= NRF24 SETUP =================
-RF24 radio(9, 10);     // CE=9, CSN=10
+RF24 radio(9, 10);
+// CE=9, CSN=10
 const byte address[6] = "00001";
 
 struct Data {
@@ -34,22 +37,21 @@ struct Data {
 Data data;
 
 TM1637Display display(CLK_PIN, DIO_PIN);
-
 // ================= EEPROM ADDRESSES =================
 #define EE_CURVE_BASE 1  // Address 1, 2, 3, 4
 #define EE_DEAD_BASE  5  // Address 5, 6, 7, 8
 #define EE_BRIGHT     9
 
 // ================= STATE MACHINE DEFINITIONS =================
-enum SystemState { BOOT, CONNECTING, HOME_LOOP, SUB_MENU, VALUE_EDIT};
+enum SystemState { BOOT, CONNECTING, HOME_LOOP, SUB_MENU, VALUE_EDIT };
 SystemState currentState = BOOT;
 
-int currentMainMenu = 0;    // 0:CH5E, 1:E5CC, 2:FAct
-int currentSubMenu = 0;     // 0:L1uE, 1:CUrU, 2:dEAd
+int currentMainMenu = 0;    // 0:INFO, 1:CH5E, 2:E5CC, 3:FAct (৪টি মেনু সাইকেল)
+int currentSubMenu = 0;
+// 0:L1uE, 1:CUrU, 2:dEAd
 int currentEditChannel = 0; // 0=TH, 1=YA, 2=PI, 3=RO
 bool isInsideEditing = false; 
-bool isRawDataMode = false; 
-
+bool isRawDataMode = false;
 // Global Settings Variables
 byte curveSettings[4];    
 byte deadzoneSettings[4];  
@@ -68,6 +70,7 @@ unsigned long bootTimer = 0;
 unsigned long connTimer = 0;
 bool colonState = false;
 unsigned long lastColonBlink = 0;
+// Signal Drop Check Variables
 
 
 // Non-blocking Buzzer Variables
@@ -75,7 +78,7 @@ unsigned long buzzerTargetTime = 0;
 unsigned long buzzerToggleTime = 0;
 unsigned long buzzerSequenceTime = 0;
 int buzzerBeepsCount = 0;
-int buzzerPeriod = 0; 
+int buzzerPeriod = 0;
 bool buzzerIsOn = false;
 int currentSoundType = 0; 
 
@@ -92,7 +95,7 @@ uint16_t processChannel(uint16_t rawVal, byte chIndex);
 
 // ================= AUDIO BUZZER ENGINE =================
 void triggerSound(int soundType) {
-  if (currentSoundType == 8 && soundType != 8 && soundType != 5) return; 
+  if (currentSoundType == 8 && soundType != 8 && soundType != 5) return;
   currentSoundType = soundType;
   buzzerBeepsCount = 0;
   buzzerIsOn = false;
@@ -115,60 +118,74 @@ void updateBuzzer() {
   }
 
   switch(currentSoundType) {
-    case 1: buzzerPeriod = 1; buzzerTargetTime = now + 40; currentSoundType = 0; break; 
+    case 1: buzzerPeriod = 1; buzzerTargetTime = now + 40; currentSoundType = 0;
+      break; 
     case 2: 
       if (buzzerBeepsCount < 2) {
         if (buzzerTargetTime == 0 && (now - buzzerSequenceTime >= 80)) {
-          buzzerPeriod = 1; buzzerTargetTime = now + 35; buzzerBeepsCount++; buzzerSequenceTime = now;
+          buzzerPeriod = 1;
+          buzzerTargetTime = now + 35; buzzerBeepsCount++; buzzerSequenceTime = now;
         }
-      } else { currentSoundType = 0; } break;
+      } else { currentSoundType = 0;
+      } break;
     case 3: 
       if (buzzerBeepsCount < 3) {
         if (buzzerTargetTime == 0 && (now - buzzerSequenceTime >= 60)) {
-          buzzerPeriod = 1; buzzerTargetTime = now + 30; buzzerBeepsCount++; buzzerSequenceTime = now;
+          buzzerPeriod = 1;
+          buzzerTargetTime = now + 30; buzzerBeepsCount++; buzzerSequenceTime = now;
         }
-      } else { currentSoundType = 0; } break;
-    case 4: buzzerPeriod = 3; buzzerTargetTime = now + 250; currentSoundType = 0; break; 
+      } else { currentSoundType = 0;
+      } break;
+    case 4: buzzerPeriod = 3; buzzerTargetTime = now + 250; currentSoundType = 0; break;
     case 5: 
       if (buzzerBeepsCount < 3) {
         if (buzzerTargetTime == 0 && (now - buzzerSequenceTime >= 120)) {
-          buzzerPeriod = 2 - buzzerBeepsCount; buzzerTargetTime = now + 60; buzzerBeepsCount++; buzzerSequenceTime = now;
+          buzzerPeriod = 2 - buzzerBeepsCount;
+          buzzerTargetTime = now + 60; buzzerBeepsCount++; buzzerSequenceTime = now;
         }
-      } else { currentSoundType = 0; } break;
-    case 6: buzzerPeriod = 4; buzzerTargetTime = now + 600; currentSoundType = 0; break; 
-    case 7: buzzerPeriod = 2; buzzerTargetTime = now + 15; currentSoundType = 0; break; 
-    
+      } else { currentSoundType = 0;
+      } break;
+    case 6: buzzerPeriod = 4; buzzerTargetTime = now + 600; currentSoundType = 0; break;
+    case 7: buzzerPeriod = 2; buzzerTargetTime = now + 15; currentSoundType = 0; break;
   }
 }
 
 // ================= BUTTON DEBOUNCE & MULTI-CLICK =================
 void checkButtons() {
   unsigned long currentTime = millis();
-  bool d4State = !digitalRead(BTN_D4); 
+  bool d4State = !digitalRead(BTN_D4);
   bool d5State = !digitalRead(BTN_D5);
 
-  if (d4State && !d4Pressed) { d4Pressed = true; d4PressTime = currentTime; } 
+  if (d4State && !d4Pressed) { d4Pressed = true; d4PressTime = currentTime;
+  } 
   else if (!d4State && d4Pressed) {
     d4Pressed = false;
     unsigned long pressDuration = currentTime - d4PressTime;
-    if (pressDuration >= 1000) { handleD4Action(0, true, false); d4ClickCount = 0; } 
-    else { d4ClickCount++; lastD4Check = currentTime; }
+    if (pressDuration >= 1000) { handleD4Action(0, true, false); d4ClickCount = 0;
+    } 
+    else { d4ClickCount++; lastD4Check = currentTime;
+    }
   }
 
   if (d4ClickCount > 0 && (currentTime - lastD4Check >= 350) && !d4Pressed) {
-    handleD4Action(d4ClickCount, false, false); d4ClickCount = 0;
+    handleD4Action(d4ClickCount, false, false);
+    d4ClickCount = 0;
   }
 
-  if (d5State && !d5Pressed) { d5Pressed = true; d5PressTime = currentTime; } 
+  if (d5State && !d5Pressed) { d5Pressed = true; d5PressTime = currentTime;
+  } 
   else if (!d5State && d5Pressed) {
     d5Pressed = false;
     unsigned long pressDuration = currentTime - d5PressTime;
-    if (pressDuration >= 1000) { handleD5Action(0, true, false); d5ClickCount = 0; } 
-    else { d5ClickCount++; lastD5Check = currentTime; }
+    if (pressDuration >= 1000) { handleD5Action(0, true, false); d5ClickCount = 0;
+    } 
+    else { d5ClickCount++; lastD5Check = currentTime;
+    }
   }
 
   if (d5ClickCount > 0 && (currentTime - lastD5Check >= 350) && !d5Pressed) {
-    handleD5Action(d5ClickCount, false, false); d5ClickCount = 0;
+    handleD5Action(d5ClickCount, false, false);
+    d5ClickCount = 0;
   }
 }
 
@@ -179,7 +196,7 @@ uint16_t processChannel(uint16_t rawVal, byte chIndex) {
   
   int filteredRaw = rawVal;
   if (abs((int)rawVal - 512) <= (int)dz) {
-    filteredRaw = 512; 
+    filteredRaw = 512;
   }
 
   float k = 1.0;
@@ -187,15 +204,14 @@ uint16_t processChannel(uint16_t rawVal, byte chIndex) {
     case 1: k = 3.3; break;
     case 2: k = 2.8; break;
     case 3: k = 2.3; break;
-    case 4: k = 1.0; break; 
+    case 4: k = 1.0; break;
     case 5: k = 0.6; break;
     case 6: k = 0.4; break;
-    case 7: k = 0.3; break; 
+    case 7: k = 0.3; break;
   }
 
   float normX = (float)filteredRaw / 1023.0;
   float y = 1023.0 * pow(normX, k);
-
   if (y < 0.0) y = 0.0;
   if (y > 1023.0) y = 1023.0;
 
@@ -233,33 +249,81 @@ void displayString(const char* str, bool showColon = false) {
   display.setSegments(data_segments);
 }
 
+
 // ================= MAIN UI LOGIC ENGINE =================
 void updateDisplay() {
   unsigned long curTime = millis();
   char buf[5];
-
+  
   switch (currentState) {
-    case BOOT: displayString("0__0", true); break; 
+    case BOOT: displayString("0__0", true); break;
     case CONNECTING:
-      if (curTime - lastColonBlink >= 500) { colonState = !colonState; lastColonBlink = curTime; triggerSound(7); }
+      if (curTime - lastColonBlink >= 500) { colonState = !colonState; lastColonBlink = curTime;
+        triggerSound(7); }
       displayString("----", colonState); break;
-    
+
     case HOME_LOOP:
-           if (currentMainMenu == 0) displayString("CH5E"); 
-      else if (currentMainMenu == 1) displayString("E5CC"); 
-      else if (currentMainMenu == 2) displayString("FAct"); 
+      // ================= পরিবর্তন ১: ১ম পজিশনে ৪-চ্যানেল লাইভ ইনফো স্ক্রিন =================
+      if (currentMainMenu == 0) {
+        // ৪টি চ্যানেলের রিয়েল-টাইম প্রসেসড ভ্যালু ক্যালকুলেশন (বকা খাওয়া ফিক্সড ম্যাথ)
+        uint16_t pValue = processChannel(1023 - analogRead(PIN_PITCH), 2);
+        uint16_t rValue = processChannel(analogRead(PIN_ROLL), 3);
+        uint16_t tValue = processChannel(analogRead(PIN_THROTTLE), 0);
+        uint16_t yValue = processChannel(1023 - analogRead(PIN_YAW), 1);
+
+        // ১০০০-২০০০ পিডব্লিউএম স্কেলকে সরাসরি ০-৯৯ পার্সেন্টেজে রূপান্তর
+        int pPct = map(pValue, 1000, 2000, 0, 99);
+        int rPct = map(rValue, 1000, 2000, 0, 99);
+        int tPct = map(tValue, 1000, 2000, 0, 99);
+        int yPct = map(yValue, 1000, 2000, 0, 99);
+
+        // পার্সেন্টেজকে ১০ দিয়ে ভাগ করে ১-ডিজিট (০-৯) অংশে রূপান্তর
+        int pDigit = pPct / 10;
+        int rDigit = rPct / 10;
+        int tDigit = tPct / 10;
+        int yDigit = yPct / 10;
+
+        // ৪টি ইন্ডিভিজুয়াল সেগমেন্ট তৈরি (বাম থেকে ডানে: Pitch, Roll, Throttle, Yaw)
+        uint8_t infoSegments[4];
+        infoSegments[0] = display.encodeDigit(pDigit);
+        infoSegments[1] = display.encodeDigit(rDigit);
+        infoSegments[2] = display.encodeDigit(tDigit);
+        infoSegments[3] = display.encodeDigit(yDigit);
+
+        // ২৫০ms এর স্বয়ংক্রিয় সুইচ ব্লিংকিং টাইমার লজিক
+        bool blinkOn = (curTime % 500) < 250;
+        bool sw1Active = !digitalRead(SW1_PIN);
+        bool sw2Active = !digitalRead(SW2_PIN);
+
+        // SW1 প্রেস থাকলে ডানদিকের দুটি ডিজিট (Throttle, Yaw) ব্লিঙ্ক করবে
+        if (sw1Active && blinkOn) {
+          infoSegments[2] = 0x00;
+          infoSegments[3] = 0x00;
+        }
+        // SW2 প্রেস থাকলে বামদিকের দুটি ডিজিট (Pitch, Roll) ব্লিঙ্ক করবে
+        if (sw2Active && blinkOn) {
+          infoSegments[0] = 0x00;
+          infoSegments[1] = 0x00;
+        }
+
+        display.setSegments(infoSegments);
+      }
+      else if (currentMainMenu == 1) displayString("CH5E");
+      else if (currentMainMenu == 2) displayString("E5CC"); 
+      else if (currentMainMenu == 3) displayString("FAct"); 
       break;
 
     case SUB_MENU:
-      if (currentMainMenu == 0) { 
-             if (currentSubMenu == 0) displayString("L1UE"); 
+      if (currentMainMenu == 1) { // ম্যাপ শিফটিং ফিক্স
+             if (currentSubMenu == 0) displayString("L1UE");
         else if (currentSubMenu == 1) displayString("CUrU"); 
         else if (currentSubMenu == 2) displayString("dEAd"); 
       } break;
 
     case VALUE_EDIT:
-      if (currentMainMenu == 0 && currentSubMenu == 0) { 
-        int rawVal = 0; int processedValue = 0; int percentage = 0;
+      if (currentMainMenu == 1 && currentSubMenu == 0) { 
+        int rawVal = 0;
+        int processedValue = 0; int percentage = 0;
         
         if (currentEditChannel == 0) {
           rawVal = analogRead(PIN_THROTTLE);
@@ -276,21 +340,28 @@ void updateDisplay() {
         percentage = map(processedValue, 1000, 2000, 0, 99);
 
         if (isRawDataMode && currentEditChannel <= 3) {
-          sprintf(buf, "%04d", finalDisplayRaw); displayString(buf);
+          sprintf(buf, "%04d", finalDisplayRaw);
+          displayString(buf);
         } else {
-               if (currentEditChannel == 0) { sprintf(buf, "th%02d", percentage); displayString(buf, true); }
-          else if (currentEditChannel == 1) { sprintf(buf, "4A%02d", percentage); displayString(buf, true); }
-          else if (currentEditChannel == 2) { sprintf(buf, "P1%02d", percentage); displayString(buf, true); }
-          else if (currentEditChannel == 3) { sprintf(buf, "ro%02d", percentage); displayString(buf, true); }
+               if (currentEditChannel == 0) { sprintf(buf, "th%02d", percentage);
+          displayString(buf, true); }
+          else if (currentEditChannel == 1) { sprintf(buf, "4A%02d", percentage);
+          displayString(buf, true); }
+          else if (currentEditChannel == 2) { sprintf(buf, "P1%02d", percentage);
+          displayString(buf, true); }
+          else if (currentEditChannel == 3) { sprintf(buf, "ro%02d", percentage);
+          displayString(buf, true); }
           else if (currentEditChannel == 4) displayString(!digitalRead(SW1_PIN) ? "d21h" : "d20L");
           else if (currentEditChannel == 5) displayString(!digitalRead(SW2_PIN) ? "d31h" : "d30L");
         }
       }
-      else if (currentMainMenu == 0 && currentSubMenu == 1) { 
-        sprintf(buf, "c%d %d", currentEditChannel + 1, curveSettings[currentEditChannel]); displayString(buf, true);
+      else if (currentMainMenu == 1 && currentSubMenu == 1) { 
+        sprintf(buf, "c%d %d", currentEditChannel + 1, curveSettings[currentEditChannel]);
+        displayString(buf, true);
       }
-      else if (currentMainMenu == 0 && currentSubMenu == 2) { 
-        sprintf(buf, "d%d%02d", currentEditChannel + 1, deadzoneSettings[currentEditChannel]); displayString(buf, true);
+      else if (currentMainMenu == 1 && currentSubMenu == 2) { 
+        sprintf(buf, "d%d%02d", currentEditChannel + 1, deadzoneSettings[currentEditChannel]);
+        displayString(buf, true);
       }
       break;
   }
@@ -301,58 +372,76 @@ void handleD4Action(int clicks, bool longPress, bool quickExit) {
 
   if (currentState == HOME_LOOP) {
     if (clicks == 1) {
-           if (currentMainMenu == 1) { triggerSound(1); runAutoEscCalibration(); } 
-      else if (currentMainMenu == 2) { triggerSound(1); triggerFactoryResetMode(); } 
-      else { currentState = SUB_MENU; currentSubMenu = 0; triggerSound(1); }
+      // ================= পরিবর্তন ২: ইনফো স্ক্রিনে (currentMainMenu == 0) সিঙ্গেল ক্লিক লক =================
+      if (currentMainMenu == 0) {
+        return; // কোনো কাজ করবে না, এটি সেটিংস নয় জাস্ট ইনফো ডিসপ্লে
+      }
+      else if (currentMainMenu == 2) { triggerSound(1); runAutoEscCalibration(); } 
+      else if (currentMainMenu == 3) { triggerSound(1); triggerFactoryResetMode(); } 
+      else if (currentMainMenu == 1) { currentState = SUB_MENU; currentSubMenu = 0; triggerSound(1); }
     }
-    else if (clicks == 2) { currentMainMenu = (currentMainMenu + 1) % 3; triggerSound(2); } 
-    else if (clicks == 3) { currentMainMenu = (currentMainMenu - 1 + 3) % 3; triggerSound(3); } 
+    // ৪টি মেইন মেনু সাইকেল ঘোরানোর জন্য লুপের ব্যাপ্তি % 3 থেকে বাড়িয়ে % 4 করা হলো
+    else if (clicks == 2) { currentMainMenu = (currentMainMenu + 1) % 4; triggerSound(2); } 
+    else if (clicks == 3) { currentMainMenu = (currentMainMenu - 1 + 4) % 4; triggerSound(3); } 
   } 
   else if (currentState == SUB_MENU) {
-    if (longPress) { currentState = HOME_LOOP; triggerSound(4); } 
-    else if (clicks == 1) { currentState = VALUE_EDIT; currentEditChannel = 0; isInsideEditing = false; isRawDataMode = false; triggerSound(1); }
-    else if (clicks == 2) { currentSubMenu = (currentSubMenu + 1) % 3; triggerSound(2); } 
-    else if (clicks == 3) { currentSubMenu = (currentSubMenu - 1 + 3) % 3; triggerSound(3); } 
+    if (longPress) { currentState = HOME_LOOP;
+      triggerSound(4); } 
+    else if (clicks == 1) { currentState = VALUE_EDIT; currentEditChannel = 0;
+      isInsideEditing = false; isRawDataMode = false; triggerSound(1); }
+    else if (clicks == 2) { currentSubMenu = (currentSubMenu + 1) % 3;
+      triggerSound(2); } 
+    else if (clicks == 3) { currentSubMenu = (currentSubMenu - 1 + 3) % 3;
+      triggerSound(3); } 
   } 
   else if (currentState == VALUE_EDIT) {
     if (longPress) {
-      if (isInsideEditing) { isInsideEditing = false; loadSettingsFromEEPROM(); triggerSound(4); } 
-      else { currentState = SUB_MENU; triggerSound(4); }
+      if (isInsideEditing) { isInsideEditing = false;
+        loadSettingsFromEEPROM(); triggerSound(4); } 
+      else { currentState = SUB_MENU; triggerSound(4);
+      }
       return;
     }
 
     if (clicks == 1) { 
-      if (currentMainMenu == 0 && currentSubMenu == 0) {
-        if (currentEditChannel <= 3) { isRawDataMode = !isRawDataMode; triggerSound(1); } 
+      if (currentMainMenu == 1 && currentSubMenu == 0) {
+        if (currentEditChannel <= 3) { isRawDataMode = !isRawDataMode;
+          triggerSound(1); } 
       } else { 
-        if (!isInsideEditing) { isInsideEditing = true; triggerSound(1); } 
-        else { saveCurrentStateToEEPROM(); isInsideEditing = false; triggerSound(1); }
+        if (!isInsideEditing) { isInsideEditing = true;
+          triggerSound(1); } 
+        else { saveCurrentStateToEEPROM(); isInsideEditing = false; triggerSound(1);
+        }
       }
     }
     else if (clicks == 2) { 
-      if (currentMainMenu == 0 && currentSubMenu == 0) { 
-        currentEditChannel = (currentEditChannel + 1) % 6; isRawDataMode = false; triggerSound(2);
+      if (currentMainMenu == 1 && currentSubMenu == 0) { 
+        currentEditChannel = (currentEditChannel + 1) % 6;
+        isRawDataMode = false; triggerSound(2);
       } 
       else if (isInsideEditing) { 
         triggerSound(2);
-        if (currentMainMenu == 0 && currentSubMenu == 1) { 
-          if (curveSettings[currentEditChannel] > 1) curveSettings[currentEditChannel]--; else curveSettings[currentEditChannel] = 7;
+        if (currentMainMenu == 1 && currentSubMenu == 1) { 
+          if (curveSettings[currentEditChannel] > 1) curveSettings[currentEditChannel]--;
+          else curveSettings[currentEditChannel] = 7;
         }
-        else if (currentMainMenu == 0 && currentSubMenu == 2) { 
+        else if (currentMainMenu == 1 && currentSubMenu == 2) { 
           if (deadzoneSettings[currentEditChannel] > 0) deadzoneSettings[currentEditChannel]--;
         }
       }
     }
     else if (clicks == 3) { 
-      if (currentMainMenu == 0 && currentSubMenu == 0) { 
-        currentEditChannel = (currentEditChannel - 1 + 6) % 6; isRawDataMode = false; triggerSound(3);
+      if (currentMainMenu == 1 && currentSubMenu == 0) { 
+        currentEditChannel = (currentEditChannel - 1 + 6) % 6;
+        isRawDataMode = false; triggerSound(3);
       }
       else if (isInsideEditing) { 
         triggerSound(3);
-        if (currentMainMenu == 0 && currentSubMenu == 1) { 
-          if (curveSettings[currentEditChannel] < 7) curveSettings[currentEditChannel]++; else curveSettings[currentEditChannel] = 1;
+        if (currentMainMenu == 1 && currentSubMenu == 1) { 
+          if (curveSettings[currentEditChannel] < 7) curveSettings[currentEditChannel]++;
+          else curveSettings[currentEditChannel] = 1;
         }
-        else if (currentMainMenu == 0 && currentSubMenu == 2) { 
+        else if (currentMainMenu == 1 && currentSubMenu == 2) { 
           if (deadzoneSettings[currentEditChannel] < 99) deadzoneSettings[currentEditChannel]++;
         }
       }
@@ -361,27 +450,33 @@ void handleD4Action(int clicks, bool longPress, bool quickExit) {
 }
 
 void handleD5Action(int clicks, bool longPress, bool quickExit) {
-  
-  if (currentState == VALUE_EDIT && clicks == 1 && currentMainMenu == 0 && currentSubMenu > 0 && !isInsideEditing) {
-    currentEditChannel = (currentEditChannel + 1) % 4; 
+ 
+  if (currentState == VALUE_EDIT && clicks == 1 && currentMainMenu == 1 && currentSubMenu > 0 && !isInsideEditing) {
+    currentEditChannel = (currentEditChannel + 1) % 4;
     triggerSound(1); return;
   }
   
-  if (currentState == VALUE_EDIT && clicks == 1) { isInsideEditing = false; loadSettingsFromEEPROM(); currentState = HOME_LOOP; triggerSound(4); return; }
-  if (clicks == 1 && currentState != BOOT) { currentState = HOME_LOOP; triggerSound(1); }
-  else if (clicks == 2) { if (displayBrightness < 7) displayBrightness++; display.setBrightness(displayBrightness); EEPROM.update(EE_BRIGHT, displayBrightness); triggerSound(2); }
-  else if (clicks == 3) { if (displayBrightness > 0) displayBrightness--; display.setBrightness(displayBrightness); EEPROM.update(EE_BRIGHT, displayBrightness); triggerSound(3); }
+  if (currentState == VALUE_EDIT && clicks == 1) { isInsideEditing = false; loadSettingsFromEEPROM();
+    currentState = HOME_LOOP; triggerSound(4); return; }
+  if (clicks == 1 && currentState != BOOT) { currentState = HOME_LOOP; triggerSound(1);
+  }
+  else if (clicks == 2) { if (displayBrightness < 7) displayBrightness++; display.setBrightness(displayBrightness); EEPROM.update(EE_BRIGHT, displayBrightness); triggerSound(2);
+  }
+  else if (clicks == 3) { if (displayBrightness > 0) displayBrightness--; display.setBrightness(displayBrightness); EEPROM.update(EE_BRIGHT, displayBrightness); triggerSound(3);
+  }
 }
 
 // ================= SPECIAL SEQUENCES =================
 void runAutoEscCalibration() {
   for (int i = 5; i > 0; i--) {
-    char frame[5]; sprintf(frame, "H--%d", i); displayString(frame);
+    char frame[5];
+    sprintf(frame, "H--%d", i); displayString(frame);
     data.throttle = 2000; data.yaw = 1500; data.pitch = 1500; data.roll = 1500;
     radio.write(&data, sizeof(data)); triggerSound(1); delay(1000);
   }
   for (int i = 2; i > 0; i--) {
-    char frame[5]; sprintf(frame, "L--%d", i); displayString(frame);
+    char frame[5]; sprintf(frame, "L--%d", i);
+    displayString(frame);
     data.throttle = 1000; data.yaw = 1500; data.pitch = 1500; data.roll = 1500;
     radio.write(&data, sizeof(data)); triggerSound(4); delay(1000);
   }
@@ -393,10 +488,12 @@ void triggerFactoryResetMode() {
   while(millis() - start < 5000) {
     int remaining = 5 - ((millis() - start) / 1000);
     char f[5]; sprintf(f, "%d__t", remaining); displayString(f);
-    if ((millis() - start) % 1000 < 50) { triggerSound(1); }
+    if ((millis() - start) % 1000 < 50) { triggerSound(1);
+    }
     if (!digitalRead(BTN_D4)) { 
       for(int i=0; i<10; i++) EEPROM.write(i, 0xFF); 
-      displayString("d0nE"); triggerSound(5); delay(1000); loadSettingsFromEEPROM(); break;
+      displayString("d0nE");
+      triggerSound(5); delay(1000); loadSettingsFromEEPROM(); break;
     }
     if (!digitalRead(BTN_D5)) { triggerSound(4); break; } 
     updateBuzzer(); delay(10);
@@ -446,7 +543,8 @@ void setup() {
   loadSettingsFromEEPROM();
   bootTimer = millis();
   currentState = BOOT;
-  triggerSound(5); 
+  triggerSound(5);
+
 }
 
 // ================= CORE LOOP =================
@@ -471,12 +569,14 @@ void loop() {
 
   // --- TRANSMISSION ---
   bool txSuccess = radio.write(&data, sizeof(data));
-  
+
   if (currentState == BOOT && (currentMillis - bootTimer >= 1500)) {
-    if (txSuccess) currentState = HOME_LOOP; 
+    if (txSuccess) currentState = HOME_LOOP;
     else { currentState = CONNECTING; connTimer = currentMillis; }
   }
   if (currentState == CONNECTING) {
     if (txSuccess || (currentMillis - connTimer >= 60000)) currentState = HOME_LOOP;
-    }
+  }
+
+  
 }
