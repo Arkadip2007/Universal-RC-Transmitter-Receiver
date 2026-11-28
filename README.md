@@ -14,19 +14,23 @@ A DIY, long-range **2.4 GHz 6/7-channel Universal RC Transmitter & Receiver** sy
 
 ---
 
+## Live Gameplay Demo (Click Image to Watch on YouTube)
+
+[![Game Play with DIY controller | Home maid universal Transmitter and Receiver](docs/images/nfs_gameplay_demo.jpg)](https://youtu.be/wHDnRV4UjGA?si=zFA34A4zPVoEdpAl)
+
+> **Click the photo above to watch the full Need for Speed (NFS) gameplay demo on YouTube** using the Mode 2 Arduino Uno R3 Transmitter, USB-connected Arduino Nano Receiver, and **[Universal-RC-PC-Gamepad-Bridge](https://github.com/Arkadip2007/Universal-RC-PC-Gamepad-Bridge)**.
+
+---
+
 ## Download Firmware Packages (Releases)
 
-Every firmware milestone—including compiled `.hex` binaries (Uno TX & Nano RX), `.ino` source bundles, and special variants—is published on the **[Releases](https://github.com/Arkadip2007/Universal-RC-Transmitter-Receiver/releases)** page:
+Pre-compiled `.hex` binaries (Uno TX & Nano RX) and `.ino` source bundles are published on **[Releases](https://github.com/Arkadip2007/Universal-RC-Transmitter-Receiver/releases)**:
 
 | Version | Status | Highlights |
 | :--- | :--- | :--- |
-| **`v7.0.0`** *(Recommended)* | Production Release | V6–V7 upgrades: crisp 85 ms buzzer cues, 4-submenu `rAd1` config (`LUC0`, `rAn9`, `5PE0`, `Pour`), TX→RX EEPROM config sync, 50 Hz remote serial toggle (`D5` x 6) |
-| **`v7.0.0-uat.1`** | Pre-release (UAT) | UAT verification build prior to `v7.0.0` production release |
+| **`v7.0.0`** *(Recommended)* | Production Release | 4-submenu `rAd1` config (`LUC0` LQI, `rAn9` presets, `5PE0`, `Pour`), TX→RX EEPROM sync, 50 Hz remote serial toggle (`D5` x 6), crisp 85 ms audio cues |
 | **`v5.1.0-morse`** | Pre-release (Variant) | Special V5 edition on [`variant/morse-test`](https://github.com/Arkadip2007/Universal-RC-Transmitter-Receiver/tree/variant/morse-test) adding Serial Morse transmission (`A1:`/`A2:`) on `CH5`/`CH6` |
-| **`v5.0.0`** | Release | Remote Receiver Serial toggle (`D5` x 6) & dual-switch `CH7` (`SW1 && SW2`) |
-| **`v4.0.0`** | Release | V2–V4 upgrades: state engine, LQI signal meter, throttle lockout, Auto-ESC (`E5CC`), Factory Reset (`FAct`) |
-| **`v1.0.0`** | Release | First Universal Architecture release (`TM1637` UI + `Servo.h` 50 Hz PWM RX) |
-| **`v0.14.0`** | Legacy Baseline | Early prototype evolution (`transmitter_1..14` & `receiver_1..5` preserved in Git history) |
+| **`v1.0.0`** | Baseline Release | First Universal Architecture release (`TM1637` menu UI + `Servo.h` 50 Hz PWM RX) |
 
 ---
 
@@ -129,7 +133,7 @@ Consumed directly by **[Universal-RC-PC-Gamepad-Bridge](https://github.com/Arkad
 
 ## Flashing Guide & Documentation
 
-1. Download the latest **`Universal-RC-Firmware-v7.0.0.zip`** from **[Releases](https://github.com/Arkadip2007/Universal-RC-Transmitter-Receiver/releases)** (includes `.ino` sources + pre-compiled `.hex` binaries for Uno & Nano), OR clone `main` and open [`transmitter/transmitter.ino`](transmitter/transmitter.ino) and [`receiver/receiver.ino`](receiver/receiver.ino) in Arduino IDE with **RF24** (TMRh20) and **TM1637** (Avishay Orpaz) installed.
+1. Download **`Universal-RC-Firmware-v7.0.0.zip`** from **[Releases](https://github.com/Arkadip2007/Universal-RC-Transmitter-Receiver/releases)** (includes `.ino` sources + pre-compiled `.hex` binaries for Uno & Nano), OR clone `main` and open [`transmitter/transmitter.ino`](transmitter/transmitter.ino) and [`receiver/receiver.ino`](receiver/receiver.ino) in Arduino IDE with **RF24** (TMRh20) and **TM1637** (Avishay Orpaz) installed.
 2. Original detailed Bengali manuals are preserved in `docs/`:
    - [`docs/Transmitter_User_Manual_BN.md`](docs/Transmitter_User_Manual_BN.md)
    - [`docs/Transmitter_Code_Evolution_Summary_BN.md`](docs/Transmitter_Code_Evolution_Summary_BN.md)
