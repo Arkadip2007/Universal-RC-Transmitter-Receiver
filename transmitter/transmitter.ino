@@ -26,7 +26,7 @@ RF24 radio(9, 10);
 // CE=9, CSN=10
 const byte address[6] = "00001";
 
-struct Data {
+struct __attribute__((packed)) Data {
   uint16_t throttle;
   uint16_t yaw;
   uint16_t pitch;
@@ -300,10 +300,10 @@ void updateDisplay() {
       // ================= পরিবর্তন ১: ১ম পজিশনে ৪-চ্যানেল লাইভ ইনফো স্ক্রিন =================
       if (currentMainMenu == 0) {
         // ৪টি চ্যানেলের রিয়েল-টাইম প্রসেসড ভ্যালু ক্যালকুলেশন (বকা খাওয়া ফিক্সড ম্যাথ)
-        uint16_t pValue = processChannel(1023 - analogRead(PIN_PITCH), 2);
-        uint16_t rValue = processChannel(analogRead(PIN_ROLL), 3);
-        uint16_t tValue = processChannel(analogRead(PIN_THROTTLE), 0);
-        uint16_t yValue = processChannel(1023 - analogRead(PIN_YAW), 1);
+        uint16_t pValue = data.pitch;
+        uint16_t rValue = data.roll;
+        uint16_t tValue = data.throttle;
+        uint16_t yValue = data.yaw;
 
         // ১০০০-২০০০ পিডব্লিউএম স্কেলকে সরাসরি ০-৯৯ পার্সেন্টেজে রূপান্তর
         int pPct = map(pValue, 1000, 2000, 0, 99);
@@ -595,7 +595,7 @@ void setup() {
   
   radio.begin();
   radio.openWritingPipe(address);
-  radio.setPALevel(RF24_PA_LOW);
+  radio.setPALevel(RF24_PA_MAX); // Optimized: Max range
   radio.setAutoAck(false);
   radio.stopListening();
 
@@ -609,10 +609,6 @@ void setup() {
 
 // ================= CORE LOOP =================
 void loop() {
-  checkButtons();
-  updateDisplay();
-  updateBuzzer();
-
   unsigned long currentMillis = millis();
 
   uint16_t rawTH = analogRead(PIN_THROTTLE);
@@ -627,9 +623,13 @@ void loop() {
   data.sw1 = !digitalRead(SW1_PIN);
   data.sw2 = !digitalRead(SW2_PIN);
 
+  checkButtons();
+  updateDisplay();
+  updateBuzzer();
+
   // loop() এর ভেতরের পুরানো সিরিয়াল ব্লক কেটে শুধু এইটুকু বসান:
   if (isSerialActive) { 
-    if (currentMillis - lastSerialPrint >= 10) { // প্রতি ১০০ms পর পর প্রিন্ট হবে (১ সেকেন্ডে ১০ বার)
+    if (currentMillis - lastSerialPrint >= 100) { // প্রতি ১০০ms পর পর প্রিন্ট হবে (১ সেকেন্ডে ১০ বার)
       lastSerialPrint = currentMillis;
       
       Serial.print("TH: ");  Serial.print(data.throttle); Serial.print(" | ");
@@ -654,3 +654,6 @@ void loop() {
 
   
 }
+
+
+
