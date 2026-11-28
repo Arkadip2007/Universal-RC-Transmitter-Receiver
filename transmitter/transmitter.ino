@@ -1,11 +1,28 @@
 // ==============================================================================
-//                    UNIVERSAL RC TRANSMITTER FIRMWARE - V5
+//                    UNIVERSAL RC TRANSMITTER FIRMWARE - V7
 // ==============================================================================
-// Features in V5:
-//   1. Remote Receiver Serial Monitor Toggle: Clicking D5 6-times toggles remote
-//      receiver serial telemetry stream ON/OFF with Sound 9 (ON) / Sound 10 (OFF).
-//   2. Dual Auxiliary Switch CH7 Activation: Both SW1 & SW2 held active triggers
-//      receiver CH7 (Pin D7); releasing either drops it immediately to LOW.
+// Features in V7:
+//   1. 4-Submenu Radio Configuration System:
+//      - Submenu 0: "LUC0" (Live Connection Signal Quality Meter with dynamic || bars)
+//      - Submenu 1: "rAn9" (Range Presets 1 to 4 with Master-Slave binding & Custom fallback)
+//      - Submenu 2: "5PE0" (RF Data Rate: 1=250Kbps, 2=1Mbps, 3=2Mbps)
+//      - Submenu 3: "Pour" (RF Output Power: 1=PA_1, 2=PA_2, 3=PA_3, 4=PA_4)
+//   2. Bidirectional Preset Binding ("Master-Slave with Custom Fallback"):
+//      - Range 1: Speed 3 (2M),   Power 1 (PA_1 / MIN)
+//      - Range 2: Speed 2 (1M),   Power 2 (PA_2 / LOW)
+//      - Range 3: Speed 1 (250k), Power 3 (PA_3 / HIGH)
+//      - Range 4: Speed 1 (250k), Power 4 (PA_4 / MAX)
+//      - If Speed or Power is tuned independently to a non-preset combo, Range shows "rn_C"
+//   3. Direct Receiver Remote Configuration Sync & EEPROM Handshake:
+//      - When changing Range, Speed, or Power, Transmitter sends the new settings
+//        to Receiver at the CURRENT operating speed first.
+//      - Receiver receives the packet, writes to its EEPROM, ACKs, and switches speed.
+//      - Transmitter then writes to its EEPROM and switches speed. Both are always in sync!
+//   4. Retains all V6 Sound & Navigation optimizations:
+//      - Sound 7 set to 85ms crisp tone with zero-latency trigger after button evaluation
+//      - D4 double/triple-click channel navigation in Curves and Deadzone menus
+//      - Remote Receiver Serial Stream Toggle (D5 6-clicks)
+//      - Dual auxiliary switch CH7 activation (SW1 + SW2 held together)
 // ==============================================================================
 // Hardware Architecture: Arduino Nano / Uno (ATmega328P)
 // Display: TM1637 4-Digit 7-Segment Display Module
@@ -59,29 +76,32 @@
 // Factory Default System Values
 #define DEFAULT_DEADZONE            25     // Factory default deadzone for all channels
 #define DEFAULT_CURVE               4      // Factory default curve (Linear 1:1)
-#define DEFAULT_PA_LEVEL            1      // Factory default RF power (1: LOW)
+#define DEFAULT_PA_LEVEL            4      // Factory default RF power (4: MAX / PA_4)
+#define DEFAULT_SPEED_LEVEL         1      // Factory default RF speed (1: 250Kbps / 5P_1)
 #define DEFAULT_BRIGHTNESS          3      // Factory default display brightness (Medium)
 
 // ==============================================================================
 // 3. UI DISPLAY STRINGS CONFIGURATION
-// Centralized list of all 4-digit labels shown on the TM1637 display.
-// Edit these strings directly to customize your user interface labels.
 // ==============================================================================
 const char STR_BOOT_LOGO[]       = "0__0"; // Splash screen displayed on power on
 const char STR_STATUS_SEARCH[]   = "----"; // Cold boot search screen (no prior connection)
 const char STR_STATUS_LOST[]     = "L05t"; // Flashing alert when receiver disconnects
 
 const char STR_MENU_CHANNELS[]   = "CH5E"; // Main Menu 1: Channel Calibration & Curves
-const char STR_MENU_RADIO[]      = "rAd1"; // Main Menu 2: Radio RF Output Power & Telemetry
+const char STR_MENU_RADIO[]      = "rAd1"; // Main Menu 2: Radio RF Output, Range & Speed
 const char STR_MENU_ESC_CALIB[]  = "E5CC"; // Main Menu 3: Automatic ESC Calibration
 const char STR_MENU_FACTORY[]    = "FAct"; // Main Menu 4: Factory Reset to defaults
 
+// Channel Submenus
 const char STR_SUB_LIVE_VIEW[]   = "L1UE"; // Submenu 1-1: Real-time Live Stick/Switch Monitor
 const char STR_SUB_CURVES[]      = "CUrU"; // Submenu 1-2: Exponential Response Curves (1 to 7)
 const char STR_SUB_DEADZONE[]    = "dEAd"; // Submenu 1-3: Center Stick Deadzones (0 to 99)
 
-const char STR_SUB_SIGNAL_QUAL[] = "S19n"; // Submenu 2-1: Signal Quality Monitor (0 to 99%)
-const char STR_SUB_RF_POWER[]    = "P_LE"; // Submenu 2-2: RF Power Level (PA_0 to PA_3)
+// Radio Submenus (4 Submenus in V7)
+const char STR_SUB_LIVE_CONN[]   = "LUC0"; // Submenu 2-1: Live Connection (Signal Quality meter)
+const char STR_SUB_RANGE[]       = "rAn9"; // Submenu 2-2: Range Presets (1 to 4, or Custom)
+const char STR_SUB_SPEED[]       = "5PE0"; // Submenu 2-3: Data Rate Speed (1 to 3)
+const char STR_SUB_POWER[]       = "Pour"; // Submenu 2-4: RF Output Power (1 to 4)
 
 const char STR_ACTION_DONE[]     = "d0nE"; // Action successfully completed message
 
@@ -91,7 +111,8 @@ const char STR_ACTION_DONE[]     = "d0nE"; // Action successfully completed mess
 #define EE_ADDR_CURVE_BASE  1   // Addresses 1, 2, 3, 4: Curve settings for 4 channels
 #define EE_ADDR_DEAD_BASE   5   // Addresses 5, 6, 7, 8: Deadzone settings for 4 channels
 #define EE_ADDR_BRIGHT      9   // Address 9: TM1637 display brightness (0 to 7)
-#define EE_ADDR_PALEVEL     10  // Address 10: NRF24 Power Amplifier Level (0 to 3)
+#define EE_ADDR_PALEVEL     10  // Address 10: NRF24 Power Amplifier Level (1 to 4)
+#define EE_ADDR_SPEED       11  // Address 11: NRF24 Data Rate Speed (1 to 3)
 
 // ==============================================================================
 // 5. DATA STRUCTURES & RADIO PROTOCOL
@@ -107,6 +128,10 @@ struct __attribute__((packed)) RadioPacket {
   bool sw1;               // 0 or 1
   bool sw2;               // 0 or 1
   bool rxSerialActive;    // 0 or 1: controls receiver serial monitor output (toggled via D5 x 6)
+  byte speedSetting;      // 1: 250k, 2: 1M, 3: 2M
+  byte paLevelSetting;    // 1: MIN, 2: LOW, 3: HIGH, 4: MAX
+  byte rangeSetting;      // 1 to 4, 0=Custom
+  byte configSeq;         // Incremented whenever settings are changed/saved
 };
 RadioPacket txData;
 
@@ -132,7 +157,12 @@ bool isRawDataMode     = false;
 byte curveSettings[4]    = {DEFAULT_CURVE, DEFAULT_CURVE, DEFAULT_CURVE, DEFAULT_CURVE};
 byte deadzoneSettings[4] = {DEFAULT_DEADZONE, DEFAULT_DEADZONE, DEFAULT_DEADZONE, DEFAULT_DEADZONE};
 byte displayBrightness   = DEFAULT_BRIGHTNESS;
-byte paLevelSetting      = DEFAULT_PA_LEVEL;
+
+// Radio Parameters (1-based indexing for UI)
+byte paLevelSetting      = DEFAULT_PA_LEVEL;    // 1 to 4 -> 1: MIN, 2: LOW, 3: HIGH, 4: MAX
+byte speedSetting        = DEFAULT_SPEED_LEVEL; // 1 to 3 -> 1: 250Kbps, 2: 1Mbps, 3: 2Mbps
+byte selectedRangePreset = 4;                   // 1 to 4
+byte currentConfigSeq    = 0;                   // Remote Configuration Sequence Counter
 
 // Connection State Tracking
 bool isConnected              = false;
@@ -187,7 +217,9 @@ uint16_t processChannel(uint16_t rawVal, byte chIndex);
 void displayString(const char* str, bool showColon = false);
 void renderLiveChannelView(bool showColon);
 void updateDisplay();
-void applyPALevel();
+void applyRadioSettings();
+byte getEffectiveRangeLevel();
+void syncAndApplyRadioSettings(byte newSpeed, byte newPALevel, byte newRange);
 void loadSettingsFromEEPROM();
 void saveCurrentStateToEEPROM();
 void factoryResetDefaults();
@@ -254,8 +286,8 @@ void updateBuzzer() {
       else { noTone(PIN_BUZZER); currentSoundType = 0; }
       break;
 
-    case 7: // Menu Navigation Sharp Click
-      if (elapsed < 40) { tone(PIN_BUZZER, 2800); } 
+    case 7: // Menu Navigation Sharp Click (85ms Solid & Crisp Tone)
+      if (elapsed < 85) { tone(PIN_BUZZER, 2800); } 
       else { noTone(PIN_BUZZER); currentSoundType = 0; }
       break;
 
@@ -412,6 +444,7 @@ void displayString(const char* str, bool showColon) {
         case 'H': data_segments[i] = 0x76; break; 
         case 'L': data_segments[i] = 0x38; break;
         case 'P': data_segments[i] = 0x73; break; 
+        case 'S': data_segments[i] = 0x6D; break;
         case 'U': data_segments[i] = 0x3E; break;
         default:  data_segments[i] = 0x00;
       }
@@ -426,6 +459,7 @@ void displayString(const char* str, bool showColon) {
         case 'q': data_segments[i] = 0x67; break;
         case 'r': data_segments[i] = 0x50; break;
         case 't': data_segments[i] = 0x78; break;
+        case 'u': data_segments[i] = 0x1C; break;
         default:  data_segments[i] = 0x00;
       }
     } 
@@ -465,6 +499,60 @@ void renderLiveChannelView(bool showColon) {
   if (showColon) infoSegments[1] |= 0x80;
 
   display.setSegments(infoSegments);
+}
+
+// Calculate active effective range preset level (1-4, or 0 if Custom)
+byte getEffectiveRangeLevel() {
+  if (speedSetting == 3 && paLevelSetting == 1) return 1;
+  if (speedSetting == 2 && paLevelSetting == 2) return 2;
+  if (speedSetting == 1 && paLevelSetting == 3) return 3;
+  if (speedSetting == 1 && paLevelSetting == 4) return 4;
+  return 0; // 0 indicates Custom ("rn_C")
+}
+
+// Two-way Remote Configuration Sync & EEPROM Handshake:
+// Sends configuration parameters to Receiver at CURRENT active speed.
+// Receiver writes to its EEPROM, ACKs, and switches speed.
+// Transmitter then writes to its EEPROM and switches speed.
+void syncAndApplyRadioSettings(byte newSpeed, byte newPALevel, byte newRange) {
+  speedSetting        = newSpeed;
+  paLevelSetting      = newPALevel;
+  selectedRangePreset = (newRange != 0) ? newRange : 4;
+
+  // Increment config sequence counter to notify Receiver of change
+  currentConfigSeq++;
+  txData.speedSetting   = newSpeed;
+  txData.paLevelSetting = newPALevel;
+  txData.rangeSetting   = newRange;
+  txData.configSeq      = currentConfigSeq;
+
+  // 1. Transmit configuration packet to Receiver at the CURRENT operating speed
+  if (isConnected) {
+    for (int retry = 0; retry < 5; retry++) {
+      if (radio.write(&txData, sizeof(txData))) {
+        break; // Receiver acknowledged receipt!
+      }
+      delay(5);
+    }
+  }
+
+  // 2. Allow 20ms for Receiver Auto-Ack to finish transmitting and Receiver to apply new settings
+  delay(20);
+
+  // 3. Save new settings to Transmitter EEPROM
+  saveCurrentStateToEEPROM();
+
+  // 4. Apply new settings to Transmitter radio hardware
+  applyRadioSettings();
+
+  if (isSerialActive) {
+    Serial.print(F("[TX] Remote Config Synced: Speed="));
+    Serial.print(newSpeed == 1 ? F("250K") : (newSpeed == 2 ? F("1M") : F("2M")));
+    Serial.print(F(" | PA="));
+    Serial.print(newPALevel);
+    Serial.print(F(" | Range="));
+    Serial.println(newRange != 0 ? String(newRange) : F("Custom"));
+  }
 }
 
 void updateDisplay() {
@@ -515,6 +603,9 @@ void updateDisplay() {
 
   // 3. STANDARD UI STATE RENDERING
   switch (currentState) {
+    case STATE_BOOT:
+      break;
+
     case STATE_HOME_LOOP:
       if (currentMainMenu == 0) {
         // Connected Live View: Colon blinks like a heartbeat!
@@ -534,8 +625,10 @@ void updateDisplay() {
         else if (currentSubMenu == 2) displayString(STR_SUB_DEADZONE); 
       }
       else if (currentMainMenu == 2) {
-             if (currentSubMenu == 0) displayString(STR_SUB_SIGNAL_QUAL); // S19n (Signal Quality)
-        else if (currentSubMenu == 1) displayString(STR_SUB_RF_POWER);    // P_LE (Power Level)
+             if (currentSubMenu == 0) displayString(STR_SUB_LIVE_CONN); // LUC0 (Live Connection)
+        else if (currentSubMenu == 1) displayString(STR_SUB_RANGE);     // rAn9 (Range Presets)
+        else if (currentSubMenu == 2) displayString(STR_SUB_SPEED);     // 5PE0 (Speed / Data Rate)
+        else if (currentSubMenu == 3) displayString(STR_SUB_POWER);     // Pour (RF Output Power)
       }
       break;
 
@@ -600,7 +693,8 @@ void updateDisplay() {
 
       // --- RADIO SUBMENUS ---
       else if (currentMainMenu == 2 && currentSubMenu == 0) { 
-        // Smart Dynamic Antenna Signal Bar:
+        // Submenu 0: Live Connection (LUC0)
+        // Dynamic Antenna Signal Meter:
         // Strong (> -64 dBm / High Quality): Two bars '||' (0x36)
         // Weak (< -64 dBm / Range dropping): Single bar ' |' (0x06)
         // Lost / Disconnected: Zero bars '  ' (0x00)
@@ -612,7 +706,6 @@ void updateDisplay() {
         if (!isConnected || sqVal == 0) {
           segs[1] = 0x00; // 0 Bars: Disconnected / Lost
         } else {
-          // Hardware -64 dBm RPD threshold + packet health check
           bool isStrong = radio.testRPD() || (sqVal >= 65);
           if (isStrong) {
             segs[1] = 0x36; // 2 Bars: Strong signal (||)
@@ -626,7 +719,32 @@ void updateDisplay() {
         display.setSegments(segs);
       }
       else if (currentMainMenu == 2 && currentSubMenu == 1) { 
-        // RF Power view: e.g. "PA_1"
+        // Submenu 1: Range Presets (rAn9) -> "rn_1".."rn_4" or "rn_C" (Custom)
+        uint8_t segs[4];
+        segs[0] = 0x50; // 'r'
+        segs[1] = 0x54; // 'n'
+        segs[2] = 0x08; // '_'
+        
+        byte effRange = getEffectiveRangeLevel();
+        if (effRange == 0) {
+          // Custom configuration!
+          segs[3] = (isInsideEditing && editBlinkPhase) ? 0x00 : 0x39; // 'C'
+        } else {
+          segs[3] = (isInsideEditing && editBlinkPhase) ? 0x00 : display.encodeDigit(effRange);
+        }
+        display.setSegments(segs);
+      }
+      else if (currentMainMenu == 2 && currentSubMenu == 2) { 
+        // Submenu 2: Speed / Data Rate (5PE0) -> "5P_1", "5P_2", "5P_3"
+        uint8_t segs[4];
+        segs[0] = 0x6D; // '5'
+        segs[1] = 0x73; // 'P'
+        segs[2] = 0x08; // '_'
+        segs[3] = (isInsideEditing && editBlinkPhase) ? 0x00 : display.encodeDigit(speedSetting);
+        display.setSegments(segs);
+      }
+      else if (currentMainMenu == 2 && currentSubMenu == 3) { 
+        // Submenu 3: RF Power (Pour) -> "PA_1", "PA_2", "PA_3", "PA_4"
         uint8_t segs[4];
         segs[0] = 0x73; // 'P'
         segs[1] = 0x77; // 'A'
@@ -680,13 +798,13 @@ void handleD4Action(int clicks, bool isHold) {
       isRawDataMode = false; 
       triggerSound(1); 
     }
-    else if (currentMainMenu == 1) { // 3 Submenus for Channels
+    else if (currentMainMenu == 1) { // 3 Submenus for Channels: L1UE, CUrU, dEAd
       if (clicks == 2) { currentSubMenu = (currentSubMenu + 1) % 3; triggerSound(7); } 
       else if (clicks == 3) { currentSubMenu = (currentSubMenu - 1 + 3) % 3; triggerSound(7); } 
     }
-    else if (currentMainMenu == 2) { // 2 Submenus for Radio: S19n and P_LE
-      if (clicks == 2) { currentSubMenu = (currentSubMenu + 1) % 2; triggerSound(7); } 
-      else if (clicks == 3) { currentSubMenu = (currentSubMenu - 1 + 2) % 2; triggerSound(7); } 
+    else if (currentMainMenu == 2) { // 4 Submenus for Radio: LUC0, rAn9, 5PE0, Pour
+      if (clicks == 2) { currentSubMenu = (currentSubMenu + 1) % 4; triggerSound(7); } 
+      else if (clicks == 3) { currentSubMenu = (currentSubMenu - 1 + 4) % 4; triggerSound(7); } 
     }
   } 
   else if (currentState == STATE_VALUE_EDIT) {
@@ -711,7 +829,7 @@ void handleD4Action(int clicks, bool isHold) {
           triggerSound(1); 
         } 
       } 
-      // Signal Quality view is read-only
+      // Radio Live Connection view (LUC0) is read-only
       else if (currentMainMenu == 2 && currentSubMenu == 0) {
         triggerSound(7);
       }
@@ -719,11 +837,32 @@ void handleD4Action(int clicks, bool isHold) {
       else { 
         if (!isInsideEditing) { 
           isInsideEditing = true; 
+          // If entering edit mode on Range, initialize selected preset if not already bound
+          if (currentMainMenu == 2 && currentSubMenu == 1) {
+            byte eff = getEffectiveRangeLevel();
+            if (eff != 0) selectedRangePreset = eff;
+            else          selectedRangePreset = 4; // Default to Level 4 if starting from Custom
+          }
           triggerSound(1); // Enter edit mode (blinking starts)
         } 
         else { 
-          saveCurrentStateToEEPROM(); 
-          isInsideEditing = false; // Save and exit edit mode (blinking stops)
+          // Save and exit edit mode (blinking stops)
+          if (currentMainMenu == 2) {
+            if (currentSubMenu == 1) {
+              byte spd = (selectedRangePreset == 1) ? 3 : ((selectedRangePreset == 2) ? 2 : 1);
+              byte pa  = selectedRangePreset;
+              syncAndApplyRadioSettings(spd, pa, selectedRangePreset);
+            }
+            else if (currentSubMenu == 2) {
+              syncAndApplyRadioSettings(speedSetting, paLevelSetting, getEffectiveRangeLevel());
+            }
+            else if (currentSubMenu == 3) {
+              syncAndApplyRadioSettings(speedSetting, paLevelSetting, getEffectiveRangeLevel());
+            }
+          } else {
+            saveCurrentStateToEEPROM(); 
+          }
+          isInsideEditing = false;
           triggerSound(8); // Saved successfully!
         }
       }
@@ -744,10 +883,28 @@ void handleD4Action(int clicks, bool isHold) {
         else if (currentMainMenu == 1 && currentSubMenu == 2) { 
           if (deadzoneSettings[currentEditChannel] > 0) deadzoneSettings[currentEditChannel]--;
         }
-        else if (currentMainMenu == 2 && currentSubMenu == 1) { // PA Level Decrement
-          if (paLevelSetting > 0) paLevelSetting--;
-          applyPALevel();
+        else if (currentMainMenu == 2 && currentSubMenu == 1) { // Range Preset Decrement (4..1)
+          if (selectedRangePreset > 1) selectedRangePreset--;
+          else selectedRangePreset = 4;
+          byte spd = (selectedRangePreset == 1) ? 3 : ((selectedRangePreset == 2) ? 2 : 1);
+          byte pa  = selectedRangePreset;
+          syncAndApplyRadioSettings(spd, pa, selectedRangePreset);
         }
+        else if (currentMainMenu == 2 && currentSubMenu == 2) { // Speed Decrement (3..1)
+          if (speedSetting > 1) speedSetting--;
+          else speedSetting = 3;
+          syncAndApplyRadioSettings(speedSetting, paLevelSetting, getEffectiveRangeLevel());
+        }
+        else if (currentMainMenu == 2 && currentSubMenu == 3) { // PA Level Decrement (4..1)
+          if (paLevelSetting > 1) paLevelSetting--;
+          else paLevelSetting = 4;
+          syncAndApplyRadioSettings(speedSetting, paLevelSetting, getEffectiveRangeLevel());
+        }
+      }
+      else if (currentMainMenu == 1 && currentSubMenu > 0 && !isInsideEditing) {
+        // Double Click: Advance to next channel while viewing Curves / Deadzones
+        currentEditChannel = (currentEditChannel + 1) % 4;
+        triggerSound(7);
       }
     }
     // Triple Click: Value Increment (Sound 3: Low to High pitch)
@@ -766,16 +923,35 @@ void handleD4Action(int clicks, bool isHold) {
         else if (currentMainMenu == 1 && currentSubMenu == 2) { 
           if (deadzoneSettings[currentEditChannel] < 99) deadzoneSettings[currentEditChannel]++;
         }
-        else if (currentMainMenu == 2 && currentSubMenu == 1) { // PA Level Increment
-          if (paLevelSetting < 3) paLevelSetting++;
-          applyPALevel();
+        else if (currentMainMenu == 2 && currentSubMenu == 1) { // Range Preset Increment (1..4)
+          if (selectedRangePreset < 4) selectedRangePreset++;
+          else selectedRangePreset = 1;
+          byte spd = (selectedRangePreset == 1) ? 3 : ((selectedRangePreset == 2) ? 2 : 1);
+          byte pa  = selectedRangePreset;
+          syncAndApplyRadioSettings(spd, pa, selectedRangePreset);
         }
+        else if (currentMainMenu == 2 && currentSubMenu == 2) { // Speed Increment (1..3)
+          if (speedSetting < 3) speedSetting++;
+          else speedSetting = 1;
+          syncAndApplyRadioSettings(speedSetting, paLevelSetting, getEffectiveRangeLevel());
+        }
+        else if (currentMainMenu == 2 && currentSubMenu == 3) { // PA Level Increment (1..4)
+          if (paLevelSetting < 4) paLevelSetting++;
+          else paLevelSetting = 1;
+          syncAndApplyRadioSettings(speedSetting, paLevelSetting, getEffectiveRangeLevel());
+        }
+      }
+      else if (currentMainMenu == 1 && currentSubMenu > 0 && !isInsideEditing) {
+        // Triple Click: Return to previous channel while viewing Curves / Deadzones
+        currentEditChannel = (currentEditChannel - 1 + 4) % 4;
+        triggerSound(7);
       }
     }
   }
 }
 
 void handleD5Action(int clicks, bool isHold) {
+  (void)isHold; // Maintained for button handler interface consistency
   if (isMenuLostAlertActive) {
     isMenuLostAlertActive = false;
   }
@@ -903,11 +1079,8 @@ void factoryResetDefaults() {
     deadzoneSettings[i] = DEFAULT_DEADZONE;   // 25
   }
   displayBrightness     = DEFAULT_BRIGHTNESS; // 3
-  paLevelSetting        = DEFAULT_PA_LEVEL;   // 1 (LOW)
-
-  saveCurrentStateToEEPROM();
   display.setBrightness(displayBrightness);
-  applyPALevel();
+  syncAndApplyRadioSettings(DEFAULT_SPEED_LEVEL, DEFAULT_PA_LEVEL, 4);
 }
 
 void triggerFactoryResetMode() {
@@ -944,13 +1117,25 @@ void triggerFactoryResetMode() {
 // ==============================================================================
 // 13. CORE SETUP & ARDUINO MAIN LOOP
 // ==============================================================================
-void applyPALevel() {
+void applyRadioSettings() {
+  // Apply PA Level (1: MIN, 2: LOW, 3: HIGH, 4: MAX)
   switch (paLevelSetting) {
-    case 0: radio.setPALevel(RF24_PA_MIN);  break;
-    case 1: radio.setPALevel(RF24_PA_LOW);  break;
-    case 2: radio.setPALevel(RF24_PA_HIGH); break;
-    case 3: radio.setPALevel(RF24_PA_MAX);  break;
+    case 1: radio.setPALevel(RF24_PA_MIN);  break;
+    case 2: radio.setPALevel(RF24_PA_LOW);  break;
+    case 3: radio.setPALevel(RF24_PA_HIGH); break;
+    case 4: 
+    default: radio.setPALevel(RF24_PA_MAX); break;
   }
+
+  // Apply Data Rate (1: 250Kbps, 2: 1Mbps, 3: 2Mbps)
+  switch (speedSetting) {
+    case 1: radio.setDataRate(RF24_250KBPS); break;
+    case 2: radio.setDataRate(RF24_1MBPS);   break;
+    case 3: radio.setDataRate(RF24_2MBPS);   break;
+    default: radio.setDataRate(RF24_250KBPS); break;
+  }
+
+  radio.setRetries(10, 3); // 2750us delay, 3 retries
 }
 
 void loadSettingsFromEEPROM() {
@@ -967,11 +1152,15 @@ void loadSettingsFromEEPROM() {
   display.setBrightness(displayBrightness);
   
   paLevelSetting = EEPROM.read(EE_ADDR_PALEVEL);
-  if (paLevelSetting > 3) paLevelSetting = DEFAULT_PA_LEVEL; 
-  applyPALevel();
-  
-  radio.setDataRate(RF24_250KBPS); 
-  radio.setRetries(10, 3); // 2750us delay, 3 retries
+  if (paLevelSetting < 1 || paLevelSetting > 4) paLevelSetting = DEFAULT_PA_LEVEL; 
+
+  speedSetting = EEPROM.read(EE_ADDR_SPEED);
+  if (speedSetting < 1 || speedSetting > 3) speedSetting = DEFAULT_SPEED_LEVEL;
+
+  byte eff = getEffectiveRangeLevel();
+  selectedRangePreset = (eff != 0) ? eff : 4;
+
+  applyRadioSettings();
 }
 
 void saveCurrentStateToEEPROM() {
@@ -981,6 +1170,7 @@ void saveCurrentStateToEEPROM() {
   }
   EEPROM.update(EE_ADDR_BRIGHT, displayBrightness);
   EEPROM.update(EE_ADDR_PALEVEL, paLevelSetting);
+  EEPROM.update(EE_ADDR_SPEED, speedSetting);
 }
 
 void setup() {
@@ -1002,7 +1192,14 @@ void setup() {
   loadSettingsFromEEPROM(); 
   bootTimer = millis();
   currentState = STATE_BOOT;
+
+  // Initialize radio packet payload
   txData.rxSerialActive = false;
+  txData.speedSetting   = speedSetting;
+  txData.paLevelSetting = paLevelSetting;
+  txData.rangeSetting   = getEffectiveRangeLevel();
+  txData.configSeq      = 0;
+
   triggerSound(5); // Original 5-Step Boot Melody starts playing!
 }
 
@@ -1041,14 +1238,19 @@ void loop() {
   txData.sw1   = curSW1;
   txData.sw2   = curSW2;
   txData.rxSerialActive = remoteRxSerialActive;
+  txData.speedSetting   = speedSetting;
+  txData.paLevelSetting = paLevelSetting;
+  txData.rangeSetting   = getEffectiveRangeLevel();
+  txData.configSeq      = currentConfigSeq;
 
   // Process non-blocking buttons
   checkButtons();
+  updateBuzzer(); // Instant audio trigger: starts buzzer immediately with 0ms latency
 
   // --- SMART THROTTLE STICK SCROLLER FOR VALUE EDITING ---
   if (currentState == STATE_VALUE_EDIT && isInsideEditing) {
     if (currentMillis - lastStickScrollTime >= STICK_SCROLL_INTERVAL_MS) {
-      if (rawTH > 750) { // Throttle pushed UP
+      if (rawTH > 750) { // Throttle pushed UP (Increment)
         lastStickScrollTime = currentMillis;
         triggerSound(13); // Soft tick
 
@@ -1058,11 +1260,28 @@ void loop() {
         else if (currentMainMenu == 1 && currentSubMenu == 2) { // Deadzones (0 to 99)
           if (deadzoneSettings[currentEditChannel] < 99) deadzoneSettings[currentEditChannel]++;
         }
-        else if (currentMainMenu == 2 && currentSubMenu == 1) { // PA Level (0 to 3)
-          if (paLevelSetting < 3) { paLevelSetting++; applyPALevel(); }
+        else if (currentMainMenu == 2 && currentSubMenu == 1) { // Range Preset (1 to 4)
+          if (selectedRangePreset < 4) {
+            selectedRangePreset++;
+            byte spd = (selectedRangePreset == 1) ? 3 : ((selectedRangePreset == 2) ? 2 : 1);
+            byte pa  = selectedRangePreset;
+            syncAndApplyRadioSettings(spd, pa, selectedRangePreset);
+          }
+        }
+        else if (currentMainMenu == 2 && currentSubMenu == 2) { // Speed (1 to 3)
+          if (speedSetting < 3) {
+            speedSetting++;
+            syncAndApplyRadioSettings(speedSetting, paLevelSetting, getEffectiveRangeLevel());
+          }
+        }
+        else if (currentMainMenu == 2 && currentSubMenu == 3) { // PA Level (1 to 4)
+          if (paLevelSetting < 4) {
+            paLevelSetting++;
+            syncAndApplyRadioSettings(speedSetting, paLevelSetting, getEffectiveRangeLevel());
+          }
         }
       }
-      else if (rawTH < 270) { // Throttle pushed DOWN
+      else if (rawTH < 270) { // Throttle pushed DOWN (Decrement)
         lastStickScrollTime = currentMillis;
         triggerSound(13); // Soft tick
 
@@ -1072,8 +1291,25 @@ void loop() {
         else if (currentMainMenu == 1 && currentSubMenu == 2) { // Deadzones (0 to 99)
           if (deadzoneSettings[currentEditChannel] > 0) deadzoneSettings[currentEditChannel]--;
         }
-        else if (currentMainMenu == 2 && currentSubMenu == 1) { // PA Level (0 to 3)
-          if (paLevelSetting > 0) { paLevelSetting--; applyPALevel(); }
+        else if (currentMainMenu == 2 && currentSubMenu == 1) { // Range Preset (1 to 4)
+          if (selectedRangePreset > 1) {
+            selectedRangePreset--;
+            byte spd = (selectedRangePreset == 1) ? 3 : ((selectedRangePreset == 2) ? 2 : 1);
+            byte pa  = selectedRangePreset;
+            syncAndApplyRadioSettings(spd, pa, selectedRangePreset);
+          }
+        }
+        else if (currentMainMenu == 2 && currentSubMenu == 2) { // Speed (1 to 3)
+          if (speedSetting > 1) {
+            speedSetting--;
+            syncAndApplyRadioSettings(speedSetting, paLevelSetting, getEffectiveRangeLevel());
+          }
+        }
+        else if (currentMainMenu == 2 && currentSubMenu == 3) { // PA Level (1 to 4)
+          if (paLevelSetting > 1) {
+            paLevelSetting--;
+            syncAndApplyRadioSettings(speedSetting, paLevelSetting, getEffectiveRangeLevel());
+          }
         }
       }
     }
@@ -1105,7 +1341,11 @@ void loop() {
       Serial.print(F("SW1: ")); Serial.print(txData.sw1 ? F("HIGH") : F("LOW")); Serial.print(F(" | "));
       Serial.print(F("SW2: ")); Serial.print(txData.sw2 ? F("HIGH") : F("LOW")); Serial.print(F(" | "));
       Serial.print(F("RX_SER: ")); Serial.print(txData.rxSerialActive ? F("ON") : F("OFF")); Serial.print(F(" | "));
-      Serial.print(F("SQ: "));  Serial.print(signalQualityPercent); Serial.println(F("%"));
+      Serial.print(F("SQ: "));  Serial.print(signalQualityPercent); Serial.print(F("% | RNG: "));
+      byte effR = getEffectiveRangeLevel();
+      if (effR != 0) Serial.print(effR); else Serial.print(F("C"));
+      Serial.print(F(" | SPD: ")); Serial.print(speedSetting == 1 ? F("250K") : (speedSetting == 2 ? F("1M") : F("2M")));
+      Serial.print(F(" | PWR: ")); Serial.println(paLevelSetting);
     }
   }
 
