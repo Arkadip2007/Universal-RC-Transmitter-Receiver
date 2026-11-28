@@ -8,10 +8,12 @@ This repository uses a clean **GitFlow + Automated UAT Pre-release -> Production
 
 | Branch | Purpose |
 | :--- | :--- |
-| **`main`** | Production-ready stable firmware (`transmitter/` + `receiver/`). |
+| **`main`** | **Protected production branch.** Direct pushes & force-pushes are blocked for everyone; updates must arrive via Pull Request with passing CI checks (`Compile TX (Arduino Uno) & RX (Arduino Nano)`). |
 | **`development`** | Active integration branch where all firmware feature/fix PRs are merged first. |
 | **`feat/*`, `fix/*`, `docs/*`** | Short-lived branches created from `development` for individual changes. |
 | **`variant/*`** | Optional hardware/firmware variants (such as `variant/morse-test` for the Morse Code Edition). |
+
+> **Optional Reviewer Rule:** Currently `required_approving_review_count` is `0` so a solo maintainer (1–2 person team) can merge PRs after Arduino CI compiles successfully. When collaborating with a team, raise `required_approving_review_count` to `1` in **Settings -> Rules -> Rulesets**.
 
 ---
 
