@@ -1,10 +1,15 @@
 // ==============================================================================
-//                    UNIVERSAL RC RECEIVER FIRMWARE - V4
+//                    UNIVERSAL RC RECEIVER FIRMWARE - V5
 // ==============================================================================
 // Hardware Architecture: Arduino Nano / Uno (ATmega328P)
 // Radio: NRF24L01+ 2.4GHz Transceiver (SPI) with AMS1117 3.3V Regulator
 // Actuator Outputs: 4x ESC/Servo 50Hz PWM via Servo.h
-// Auxiliary Outputs: 3x Digital Channels (CH5, CH6, CH7 Toggle)
+// Auxiliary Outputs: 3x Digital Channels (CH5=D2, CH6=D4, CH7=D7)
+// Features in V5:
+//   1. Dual-Switch Momentary CH7 Activation: Pin D7 is HIGH only when BOTH SW1
+//      and SW2 are active simultaneously; drops to LOW when either/both released.
+//   2. Remote Serial Monitor Toggle: Serial telemetry is muted by default and
+//      can be toggled ON/OFF remotely from Transmitter via D5 6-click command.
 // ==============================================================================
 
 #include <SPI.h>
@@ -25,13 +30,13 @@
 
 #define PIN_AUX_CH5          2    // Auxiliary Output 1 (Controlled by SW1)
 #define PIN_AUX_CH6          4    // Auxiliary Output 2 (Controlled by SW2)
-#define PIN_AUX_CH7          7    // Auxiliary Output 3 (Toggled by SW1/SW2 2-sec hold)
+#define PIN_AUX_CH7          7    // Auxiliary Output 3 (Active ONLY when SW1 && SW2 both active)
 
 // ==============================================================================
 // 2. TIMING & FAILSAFE CONFIGURATION
 // ==============================================================================
-#define FAILSAFE_TIMEOUT_MS  1000 // Disconnection threshold to activate failsafe (ms)
-#define HOLD_TOGGLE_TIME_MS  2000 // Switch hold duration to toggle CH7 state (ms)
+#define FAILSAFE_TIMEOUT_MS        1000 // Disconnection threshold to activate failsafe (ms)
+#define SERIAL_STREAM_INTERVAL_MS  20  // Throttle serial stream to 10Hz to save CPU cycles
 
 // ==============================================================================
 // 3. RADIO PROTOCOL & DATA STRUCTURE
@@ -40,12 +45,13 @@ RF24 radio(PIN_RADIO_CE, PIN_RADIO_CSN);
 const byte RADIO_PIPE_ADDRESS[6] = "00001";
 
 struct __attribute__((packed)) RadioPacket {
-  uint16_t throttle;  // 1000 - 2000 us
-  uint16_t yaw;       // 1000 - 2000 us
-  uint16_t pitch;     // 1000 - 2000 us
-  uint16_t roll;      // 1000 - 2000 us
-  bool sw1;           // 0 or 1
-  bool sw2;           // 0 or 1
+  uint16_t throttle;      // 1000 - 2000 us
+  uint16_t yaw;           // 1000 - 2000 us
+  uint16_t pitch;         // 1000 - 2000 us
+  uint16_t roll;          // 1000 - 2000 us
+  bool sw1;               // 0 or 1
+  bool sw2;               // 0 or 1
+  bool rxSerialActive;    // 0 or 1: controls receiver serial monitor output
 };
 RadioPacket rxData;
 
@@ -55,29 +61,25 @@ Servo escYaw;
 Servo escPitch;
 Servo escRoll;
 
-// Failsafe & Switch Tracking Variables
-unsigned long lastReceiveTime = 0;
-bool inFailsafe               = false;
-
-bool prevSW1                  = false;
-bool prevSW2                  = false;
-unsigned long sw1PressStart   = 0;
-unsigned long sw2PressStart   = 0;
-bool sw1HoldTriggered         = false;
-bool sw2HoldTriggered         = false;
-
-bool ch7State                 = false;
+// Failsafe & Tracking Variables
+unsigned long lastReceiveTime     = 0;
+bool inFailsafe                   = false;
+bool ch7State                     = false;
+bool prevRxSerialState            = false;
+unsigned long lastSerialPrintTime = 0;
 
 // ==============================================================================
 // 4. FAILSAFE DEFAULT VALUES
 // ==============================================================================
 void resetToFailsafeDefaults() {
-  rxData.throttle = 1000; // Zero throttle (Motor cutoff)
-  rxData.yaw      = 1500; // Center neutral
-  rxData.pitch    = 1500; // Center neutral
-  rxData.roll     = 1500; // Center neutral
-  rxData.sw1      = false;
-  rxData.sw2      = false;
+  rxData.throttle       = 1000; // Zero throttle (Motor cutoff)
+  rxData.yaw            = 1500; // Center neutral
+  rxData.pitch          = 1500; // Center neutral
+  rxData.roll           = 1500; // Center neutral
+  rxData.sw1            = false;
+  rxData.sw2            = false;
+  rxData.rxSerialActive = false;
+  ch7State              = false;
 }
 
 // ==============================================================================
@@ -85,7 +87,7 @@ void resetToFailsafeDefaults() {
 // ==============================================================================
 void setup() {
   Serial.begin(115200);
-  Serial.println(F("--- Universal RC Receiver V4 Initializing ---"));
+  Serial.println(F("--- Universal RC Receiver V5 Initializing ---"));
 
   // Attach ESCs with precise 1000us - 2000us limits (Standard 50Hz RC pulse)
   escThrottle.attach(PIN_ESC_THROTTLE, 1000, 2000);
@@ -120,6 +122,8 @@ void setup() {
   radio.startListening();
 
   Serial.println(F("--- Receiver Ready: Listening for Transmitter Packets ---"));
+  Serial.println(F("--- Note: Serial Telemetry stream is MUTED by default. ---"));
+  Serial.println(F("--- Click D5 6-times on Transmitter to Toggle Remote Serial. ---"));
 }
 
 // ==============================================================================
@@ -133,32 +137,53 @@ void loop() {
     radio.read(&rxData, sizeof(rxData));
     lastReceiveTime = now;
 
-    if (inFailsafe) {
-      inFailsafe = false;
-      Serial.println(F("[RCV] Signal Restored: Connected!"));
+    // Detect toggle transition of remote serial flag
+    if (rxData.rxSerialActive != prevRxSerialState) {
+      prevRxSerialState = rxData.rxSerialActive;
+      if (rxData.rxSerialActive) {
+        Serial.println(F("\n>>> [RCV] TELEMETRY STREAM ENABLED VIA TRANSMITTER (D5 x 6) <<<"));
+      } else {
+        Serial.println(F("\n>>> [RCV] TELEMETRY STREAM MUTED VIA TRANSMITTER (D5 x 6) <<<"));
+      }
     }
 
-    // Telemetry output to Serial Monitor
-    Serial.print(F("[RCV] T:")); Serial.print(rxData.throttle);
-    Serial.print(F(" | Y:"));   Serial.print(rxData.yaw);
-    Serial.print(F(" | P:"));   Serial.print(rxData.pitch);
-    Serial.print(F(" | R:"));   Serial.print(rxData.roll);
-    Serial.print(F(" | CH5:")); Serial.print(rxData.sw1);
-    Serial.print(F(" | CH6:")); Serial.print(rxData.sw2);
-    Serial.print(F(" | CH7:")); Serial.println(ch7State);
+    if (inFailsafe) {
+      inFailsafe = false;
+      if (rxData.rxSerialActive) {
+        Serial.println(F("[RCV] Signal Restored: Connected!"));
+      }
+    }
+
+    // Telemetry output to Serial Monitor - ONLY IF ENABLED BY TRANSMITTER
+    if (rxData.rxSerialActive) {
+      if (now - lastSerialPrintTime >= SERIAL_STREAM_INTERVAL_MS) {
+        lastSerialPrintTime = now;
+        Serial.print(F("[RCV] T:")); Serial.print(rxData.throttle);
+        Serial.print(F(" | Y:"));   Serial.print(rxData.yaw);
+        Serial.print(F(" | P:"));   Serial.print(rxData.pitch);
+        Serial.print(F(" | R:"));   Serial.print(rxData.roll);
+        Serial.print(F(" | CH5:")); Serial.print(rxData.sw1 ? 1 : 0);
+        Serial.print(F(" | CH6:")); Serial.print(rxData.sw2 ? 1 : 0);
+        Serial.print(F(" | CH7:")); Serial.println(ch7State ? 1 : 0);
+      }
+    }
   }
 
   // Failsafe watchdog timer
   if (now - lastReceiveTime > FAILSAFE_TIMEOUT_MS) {
     if (!inFailsafe) {
-      Serial.println(F("!!! WARNING: Signal Lost! Failsafe Activated !!!"));
+      if (rxData.rxSerialActive) {
+        Serial.println(F("!!! WARNING: Signal Lost! Failsafe Activated !!!"));
+      }
       inFailsafe = true;
     }
     resetToFailsafeDefaults();
 
-    // Turn off auxiliary outputs in failsafe for safety
+    // Turn off all auxiliary outputs in failsafe for safety
     digitalWrite(PIN_AUX_CH5, LOW);
     digitalWrite(PIN_AUX_CH6, LOW);
+    digitalWrite(PIN_AUX_CH7, LOW);
+    ch7State = false;
   }
 
   // Write verified pulse width to ESCs
@@ -172,36 +197,14 @@ void loop() {
     digitalWrite(PIN_AUX_CH5, rxData.sw1 ? HIGH : LOW);
     digitalWrite(PIN_AUX_CH6, rxData.sw2 ? HIGH : LOW);
 
-    // CH7 2-second hold-to-toggle logic for SW1
-    if (rxData.sw1 && !prevSW1) {
-      sw1PressStart = now;
-      sw1HoldTriggered = false;
+    // Channel 7 (Pin D7): Active (HIGH) ONLY when BOTH SW1 and SW2 are active simultaneously.
+    // If either switch is released or both are released, CH7 immediately drops to 0 (LOW).
+    if (rxData.sw1 && rxData.sw2) {
+      ch7State = true;
+      digitalWrite(PIN_AUX_CH7, HIGH);
+    } else {
+      ch7State = false;
+      digitalWrite(PIN_AUX_CH7, LOW);
     }
-    if (rxData.sw1 && !sw1HoldTriggered) {
-      if (now - sw1PressStart >= HOLD_TOGGLE_TIME_MS) {
-        ch7State = !ch7State;
-        digitalWrite(PIN_AUX_CH7, ch7State ? HIGH : LOW);
-        sw1HoldTriggered = true;
-        Serial.print(F("[RCV] CH7 Toggled via SW1. New State: ")); 
-        Serial.println(ch7State);
-      }
-    }
-    prevSW1 = rxData.sw1;
-
-    // CH7 2-second hold-to-toggle logic for SW2
-    if (rxData.sw2 && !prevSW2) {
-      sw2PressStart = now;
-      sw2HoldTriggered = false;
-    }
-    if (rxData.sw2 && !sw2HoldTriggered) {
-      if (now - sw2PressStart >= HOLD_TOGGLE_TIME_MS) {
-        ch7State = !ch7State;
-        digitalWrite(PIN_AUX_CH7, ch7State ? HIGH : LOW);
-        sw2HoldTriggered = true;
-        Serial.print(F("[RCV] CH7 Toggled via SW2. New State: ")); 
-        Serial.println(ch7State);
-      }
-    }
-    prevSW2 = rxData.sw2;
   }
 }

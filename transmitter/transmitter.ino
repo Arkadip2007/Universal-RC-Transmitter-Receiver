@@ -1,5 +1,11 @@
 // ==============================================================================
-//                    UNIVERSAL RC TRANSMITTER FIRMWARE - V4
+//                    UNIVERSAL RC TRANSMITTER FIRMWARE - V5
+// ==============================================================================
+// Features in V5:
+//   1. Remote Receiver Serial Monitor Toggle: Clicking D5 6-times toggles remote
+//      receiver serial telemetry stream ON/OFF with Sound 9 (ON) / Sound 10 (OFF).
+//   2. Dual Auxiliary Switch CH7 Activation: Both SW1 & SW2 held active triggers
+//      receiver CH7 (Pin D7); releasing either drops it immediately to LOW.
 // ==============================================================================
 // Hardware Architecture: Arduino Nano / Uno (ATmega328P)
 // Display: TM1637 4-Digit 7-Segment Display Module
@@ -94,12 +100,13 @@ RF24 radio(PIN_RADIO_CE, PIN_RADIO_CSN);
 const byte RADIO_PIPE_ADDRESS[6] = "00001";
 
 struct __attribute__((packed)) RadioPacket {
-  uint16_t throttle;  // 1000 - 2000 us
-  uint16_t yaw;       // 1000 - 2000 us
-  uint16_t pitch;     // 1000 - 2000 us
-  uint16_t roll;      // 1000 - 2000 us
-  bool sw1;           // 0 or 1
-  bool sw2;           // 0 or 1
+  uint16_t throttle;      // 1000 - 2000 us
+  uint16_t yaw;           // 1000 - 2000 us
+  uint16_t pitch;         // 1000 - 2000 us
+  uint16_t roll;          // 1000 - 2000 us
+  bool sw1;               // 0 or 1
+  bool sw2;               // 0 or 1
+  bool rxSerialActive;    // 0 or 1: controls receiver serial monitor output (toggled via D5 x 6)
 };
 RadioPacket txData;
 
@@ -152,6 +159,7 @@ unsigned long lastStickScrollTime = 0;
 // Timing variables
 unsigned long bootTimer       = 0;
 bool isSerialActive           = false;      
+bool remoteRxSerialActive     = false; // Remote receiver serial output state      
 unsigned long lastSerialPrint = 0; 
 
 // Button State Machine Tracking
@@ -818,6 +826,20 @@ void handleD5Action(int clicks, bool isHold) {
       triggerSound(10); 
     }
   }
+  else if (clicks == 6) {
+    // Remote Receiver Serial Telemetry Toggle
+    remoteRxSerialActive = !remoteRxSerialActive;
+    txData.rxSerialActive = remoteRxSerialActive;
+    if (isSerialActive) {
+      Serial.print(F("[TX] Remote Receiver Serial Monitor: "));
+      Serial.println(remoteRxSerialActive ? F("ENABLED (ON)") : F("MUTED (OFF)"));
+    }
+    if (remoteRxSerialActive) {
+      triggerSound(9); // 3-step ascending sound for activation
+    } else {
+      triggerSound(10); // Downward sound for deactivation
+    }
+  }
 }
 
 // ==============================================================================
@@ -833,6 +855,7 @@ void runAutoEscCalibration() {
     txData.yaw = 1500; 
     txData.pitch = 1500; 
     txData.roll = 1500;
+    txData.rxSerialActive = remoteRxSerialActive;
     radio.write(&txData, sizeof(txData)); 
     triggerSound(1);
 
@@ -859,6 +882,7 @@ void runAutoEscCalibration() {
     txData.yaw = 1500; 
     txData.pitch = 1500; 
     txData.roll = 1500;
+    txData.rxSerialActive = remoteRxSerialActive;
     radio.write(&txData, sizeof(txData)); 
     triggerSound(4);
 
@@ -978,6 +1002,7 @@ void setup() {
   loadSettingsFromEEPROM(); 
   bootTimer = millis();
   currentState = STATE_BOOT;
+  txData.rxSerialActive = false;
   triggerSound(5); // Original 5-Step Boot Melody starts playing!
 }
 
@@ -1015,6 +1040,7 @@ void loop() {
   txData.roll  = processChannel(rawRO, 3);
   txData.sw1   = curSW1;
   txData.sw2   = curSW2;
+  txData.rxSerialActive = remoteRxSerialActive;
 
   // Process non-blocking buttons
   checkButtons();
@@ -1078,6 +1104,7 @@ void loop() {
       Serial.print(F("RO: "));  Serial.print(txData.roll);     Serial.print(F(" | "));
       Serial.print(F("SW1: ")); Serial.print(txData.sw1 ? F("HIGH") : F("LOW")); Serial.print(F(" | "));
       Serial.print(F("SW2: ")); Serial.print(txData.sw2 ? F("HIGH") : F("LOW")); Serial.print(F(" | "));
+      Serial.print(F("RX_SER: ")); Serial.print(txData.rxSerialActive ? F("ON") : F("OFF")); Serial.print(F(" | "));
       Serial.print(F("SQ: "));  Serial.print(signalQualityPercent); Serial.println(F("%"));
     }
   }
