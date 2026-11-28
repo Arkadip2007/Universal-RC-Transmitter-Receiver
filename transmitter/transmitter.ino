@@ -1,5 +1,15 @@
 // ==============================================================================
-//                    UNIVERSAL RC TRANSMITTER FIRMWARE - V5
+//            UNIVERSAL RC TRANSMITTER FIRMWARE - V5 (MORSE TEST EDITION)
+// ==============================================================================
+// Features in this edition:
+//   1. Hidden Morse Code Engine via Serial Monitor:
+//      - When Serial is enabled (D5 x 5 clicks), accepts commands:
+//          A1:VGR:                -> Transmits VGR on CH5 / SW1 in Morse
+//          A2:V SOS:              -> Transmits V SOS on CH6 / SW2 in Morse
+//          A1:VGR:A2:V SOS:       -> Independent simultaneous Morse transmission
+//          Raw Morse also supported: A1:...- --. .-.:A2:...-  ... --- ...:
+//      - Completely non-blocking (0ms delay), 100% normal flight/stick operation
+//      - Automatically returns control to physical switches when Morse ends.
 // ==============================================================================
 // Features in V5:
 //   1. Remote Receiver Serial Monitor Toggle: Clicking D5 6-times toggles remote
@@ -193,6 +203,13 @@ void saveCurrentStateToEEPROM();
 void factoryResetDefaults();
 void runAutoEscCalibration();
 void triggerFactoryResetMode();
+void checkSerialCommands();
+void updateMorsePlayer();
+void processMorseCommand(char* cmd);
+void startMorseA1(const char* text);
+void startMorseA2(const char* text);
+void encodeToMorseTokens(const char* input, char* outBuf, size_t maxLen);
+const char* getMorseLetter(char c);
 
 // ==============================================================================
 // 7. AUDIO & BUZZER SYSTEM (ORIGINAL USER CALIBRATED SOUNDS)
@@ -983,6 +1000,300 @@ void saveCurrentStateToEEPROM() {
   EEPROM.update(EE_ADDR_PALEVEL, paLevelSetting);
 }
 
+// ==============================================================================
+// 12. HIDDEN SERIAL MORSE CODE ENGINE (A1: CH5/SW1, A2: CH6/SW2)
+// ==============================================================================
+#define MORSE_DOT_TIME_MS       100   // Dot duration (100 ms)
+#define MORSE_DASH_TIME_MS      300   // Dash duration (300 ms)
+#define MORSE_INTRA_GAP_MS      100   // Gap between dots/dashes in same char (100 ms)
+#define MORSE_CHAR_GAP_MS       300   // Gap between letters (300 ms)
+#define MORSE_WORD_GAP_MS       700   // Gap between words (700 ms)
+
+#define MORSE_BUF_SIZE          120
+
+char morseBufA1[MORSE_BUF_SIZE] = {0};
+int morseIdxA1                  = 0;
+unsigned long morseStepTimeA1   = 0;
+uint16_t morseStepDurationA1    = 0;
+bool morseActiveA1              = false;
+bool morseOutputA1              = false;
+
+char morseBufA2[MORSE_BUF_SIZE] = {0};
+int morseIdxA2                  = 0;
+unsigned long morseStepTimeA2   = 0;
+uint16_t morseStepDurationA2    = 0;
+bool morseActiveA2              = false;
+bool morseOutputA2              = false;
+
+char serialInputBuf[64]         = {0};
+byte serialInputLen             = 0;
+unsigned long lastSerialCharTime= 0;
+
+const char* getMorseLetter(char c) {
+  if (c >= 'a' && c <= 'z') c -= 32;
+  switch (c) {
+    case 'A': return ".-";
+    case 'B': return "-...";
+    case 'C': return "-.-.";
+    case 'D': return "-..";
+    case 'E': return ".";
+    case 'F': return "..-.";
+    case 'G': return "--.";
+    case 'H': return "....";
+    case 'I': return "..";
+    case 'J': return ".---";
+    case 'K': return "-.-";
+    case 'L': return ".-..";
+    case 'M': return "--";
+    case 'N': return "-.";
+    case 'O': return "---";
+    case 'P': return ".--.";
+    case 'Q': return "--.-";
+    case 'R': return ".-.";
+    case 'S': return "...";
+    case 'T': return "-";
+    case 'U': return "..-";
+    case 'V': return "...-";
+    case 'W': return ".--";
+    case 'X': return "-..-";
+    case 'Y': return "-.--";
+    case 'Z': return "--..";
+    case '0': return "-----";
+    case '1': return ".----";
+    case '2': return "..---";
+    case '3': return "...--";
+    case '4': return "....-";
+    case '5': return ".....";
+    case '6': return "-....";
+    case '7': return "--...";
+    case '8': return "---..";
+    case '9': return "----.";
+    default:  return "";
+  }
+}
+
+void encodeToMorseTokens(const char* input, char* outBuf, size_t maxLen) {
+  if (!input || !outBuf || maxLen == 0) return;
+  outBuf[0] = '\0';
+  size_t outIdx = 0;
+
+  bool isRawMorse = true;
+  for (size_t i = 0; input[i] != '\0'; i++) {
+    char ch = input[i];
+    if (ch != '.' && ch != '-' && ch != ' ') {
+      isRawMorse = false;
+      break;
+    }
+  }
+
+  if (isRawMorse) {
+    size_t inLen = strlen(input);
+    size_t i = 0;
+    while (i < inLen && outIdx < maxLen - 1) {
+      if (input[i] == ' ') {
+        if (i + 1 < inLen && input[i+1] == ' ') {
+          outBuf[outIdx++] = 'w'; // word gap (700 ms)
+          while (i < inLen && input[i] == ' ') i++;
+        } else {
+          outBuf[outIdx++] = 'l'; // letter gap (300 ms)
+          i++;
+        }
+      } else if (input[i] == '.' || input[i] == '-') {
+        outBuf[outIdx++] = input[i];
+        if (i + 1 < inLen && (input[i+1] == '.' || input[i+1] == '-')) {
+          if (outIdx < maxLen - 1) outBuf[outIdx++] = 'g'; // intra gap (100 ms)
+        }
+        i++;
+      } else {
+        i++;
+      }
+    }
+  } else {
+    size_t inLen = strlen(input);
+    size_t i = 0;
+    while (i < inLen && outIdx < maxLen - 1) {
+      if (input[i] == ' ') {
+        outBuf[outIdx++] = 'w';
+        while (i < inLen && input[i] == ' ') i++;
+        continue;
+      }
+      const char* code = getMorseLetter(input[i]);
+      if (code && code[0] != '\0') {
+        for (size_t s = 0; code[s] != '\0' && outIdx < maxLen - 1; s++) {
+          outBuf[outIdx++] = code[s];
+          if (code[s+1] != '\0' && outIdx < maxLen - 1) {
+            outBuf[outIdx++] = 'g';
+          }
+        }
+        if (i + 1 < inLen && input[i+1] != ' ' && outIdx < maxLen - 1) {
+          outBuf[outIdx++] = 'l';
+        }
+      }
+      i++;
+    }
+  }
+  outBuf[outIdx] = '\0';
+}
+
+void startMorseA1(const char* text) {
+  encodeToMorseTokens(text, morseBufA1, sizeof(morseBufA1));
+  morseIdxA1 = 0;
+  morseActiveA1 = (morseBufA1[0] != '\0');
+  morseOutputA1 = false;
+  morseStepDurationA1 = 0;
+  morseStepTimeA1 = millis();
+}
+
+void startMorseA2(const char* text) {
+  encodeToMorseTokens(text, morseBufA2, sizeof(morseBufA2));
+  morseIdxA2 = 0;
+  morseActiveA2 = (morseBufA2[0] != '\0');
+  morseOutputA2 = false;
+  morseStepDurationA2 = 0;
+  morseStepTimeA2 = millis();
+}
+
+void updateMorsePlayer() {
+  unsigned long now = millis();
+
+  // Channel A1 Morse Player
+  if (morseActiveA1) {
+    if (now - morseStepTimeA1 >= morseStepDurationA1) {
+      char token = morseBufA1[morseIdxA1];
+      if (token == '\0') {
+        morseActiveA1 = false;
+        morseOutputA1 = false;
+      } else {
+        morseStepTimeA1 = now;
+        morseIdxA1++;
+        switch (token) {
+          case '.': morseOutputA1 = true;  morseStepDurationA1 = MORSE_DOT_TIME_MS;  break;
+          case '-': morseOutputA1 = true;  morseStepDurationA1 = MORSE_DASH_TIME_MS; break;
+          case 'g': morseOutputA1 = false; morseStepDurationA1 = MORSE_INTRA_GAP_MS; break;
+          case 'l': morseOutputA1 = false; morseStepDurationA1 = MORSE_CHAR_GAP_MS;  break;
+          case 'w': morseOutputA1 = false; morseStepDurationA1 = MORSE_WORD_GAP_MS;  break;
+          default:  morseOutputA1 = false; morseStepDurationA1 = 0; break;
+        }
+      }
+    }
+  }
+
+  // Channel A2 Morse Player
+  if (morseActiveA2) {
+    if (now - morseStepTimeA2 >= morseStepDurationA2) {
+      char token = morseBufA2[morseIdxA2];
+      if (token == '\0') {
+        morseActiveA2 = false;
+        morseOutputA2 = false;
+      } else {
+        morseStepTimeA2 = now;
+        morseIdxA2++;
+        switch (token) {
+          case '.': morseOutputA2 = true;  morseStepDurationA2 = MORSE_DOT_TIME_MS;  break;
+          case '-': morseOutputA2 = true;  morseStepDurationA2 = MORSE_DASH_TIME_MS; break;
+          case 'g': morseOutputA2 = false; morseStepDurationA2 = MORSE_INTRA_GAP_MS; break;
+          case 'l': morseOutputA2 = false; morseStepDurationA2 = MORSE_CHAR_GAP_MS;  break;
+          case 'w': morseOutputA2 = false; morseStepDurationA2 = MORSE_WORD_GAP_MS;  break;
+          default:  morseOutputA2 = false; morseStepDurationA2 = 0; break;
+        }
+      }
+    }
+  }
+}
+
+void processMorseCommand(char* cmd) {
+  while (*cmd == ' ' || *cmd == '\t') cmd++;
+  int len = strlen(cmd);
+  while (len > 0 && (cmd[len-1] == ' ' || cmd[len-1] == '\t' || cmd[len-1] == '\r' || cmd[len-1] == '\n')) {
+    cmd[--len] = '\0';
+  }
+  if (len == 0) return;
+
+  char upper[64];
+  for (int i = 0; i < len && i < 63; i++) {
+    char ch = cmd[i];
+    if (ch >= 'a' && ch <= 'z') ch -= 32;
+    upper[i] = ch;
+  }
+  upper[len < 63 ? len : 63] = '\0';
+
+  char* pA1 = strstr(upper, "A1:");
+  char* pA2 = strstr(upper, "A2:");
+
+  char textA1[48] = {0};
+  char textA2[48] = {0};
+
+  if (pA1 && pA2) {
+    int idxA1 = pA1 - upper;
+    int idxA2 = pA2 - upper;
+    if (idxA1 < idxA2) {
+      int len1 = idxA2 - (idxA1 + 3);
+      if (len1 > 0 && len1 < 47) {
+        strncpy(textA1, cmd + idxA1 + 3, len1);
+        textA1[len1] = '\0';
+      }
+      strncpy(textA2, cmd + idxA2 + 3, 47);
+      textA2[47] = '\0';
+    } else {
+      int len2 = idxA1 - (idxA2 + 3);
+      if (len2 > 0 && len2 < 47) {
+        strncpy(textA2, cmd + idxA2 + 3, len2);
+        textA2[len2] = '\0';
+      }
+      strncpy(textA1, cmd + idxA1 + 3, 47);
+      textA1[47] = '\0';
+    }
+  } else if (pA1) {
+    int idxA1 = pA1 - upper;
+    strncpy(textA1, cmd + idxA1 + 3, 47);
+    textA1[47] = '\0';
+  } else if (pA2) {
+    int idxA2 = pA2 - upper;
+    strncpy(textA2, cmd + idxA2 + 3, 47);
+    textA2[47] = '\0';
+  }
+
+  int l1 = strlen(textA1);
+  if (l1 > 0 && textA1[l1-1] == ':') textA1[l1-1] = '\0';
+  int l2 = strlen(textA2);
+  if (l2 > 0 && textA2[l2-1] == ':') textA2[l2-1] = '\0';
+
+  if (strlen(textA1) > 0) {
+    startMorseA1(textA1);
+  }
+  if (strlen(textA2) > 0) {
+    startMorseA2(textA2);
+  }
+}
+
+void checkSerialCommands() {
+  if (!isSerialActive) return;
+
+  while (Serial.available()) {
+    char c = (char)Serial.read();
+    lastSerialCharTime = millis();
+    if (c == '\n' || c == '\r') {
+      if (serialInputLen > 0) {
+        serialInputBuf[serialInputLen] = '\0';
+        processMorseCommand(serialInputBuf);
+        serialInputLen = 0;
+      }
+    } else {
+      if (serialInputLen < sizeof(serialInputBuf) - 1) {
+        serialInputBuf[serialInputLen++] = c;
+      }
+    }
+  }
+
+  if (serialInputLen > 0 && (millis() - lastSerialCharTime >= 80)) {
+    if (serialInputBuf[serialInputLen - 1] == ':') {
+      serialInputBuf[serialInputLen] = '\0';
+      processMorseCommand(serialInputBuf);
+      serialInputLen = 0;
+    }
+  }
+}
+
 void setup() {
   pinMode(PIN_BUZZER, OUTPUT);
   digitalWrite(PIN_BUZZER, LOW);
@@ -1008,6 +1319,10 @@ void setup() {
 
 void loop() {
   unsigned long currentMillis = millis();
+
+  // Process Morse Serial Commands & Player (Non-blocking)
+  checkSerialCommands();
+  updateMorsePlayer();
 
   // --- BOOT SEQUENCE PROTECTION ---
   if (currentState == STATE_BOOT) {
@@ -1038,8 +1353,8 @@ void loop() {
   txData.yaw   = processChannel(rawYA, 1);
   txData.pitch = processChannel(rawPI, 2);
   txData.roll  = processChannel(rawRO, 3);
-  txData.sw1   = curSW1;
-  txData.sw2   = curSW2;
+  txData.sw1   = morseActiveA1 ? morseOutputA1 : curSW1;
+  txData.sw2   = morseActiveA2 ? morseOutputA2 : curSW2;
   txData.rxSerialActive = remoteRxSerialActive;
 
   // Process non-blocking buttons
@@ -1085,7 +1400,7 @@ void loop() {
                      (abs((int)rawRO - 512) > STICK_WAKEUP_THRESHOLD) ||
                      (abs((int)rawTH - 512) > STICK_WAKEUP_THRESHOLD);
 
-  if (stickActive || curSW1 || curSW2) {
+  if (stickActive || curSW1 || curSW2 || morseActiveA1 || morseActiveA2) {
     lastStickActivityTime = currentMillis;
     liveStickOverrideActive = true;
   } else {

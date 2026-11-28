@@ -36,7 +36,7 @@
 // 2. TIMING & FAILSAFE CONFIGURATION
 // ==============================================================================
 #define FAILSAFE_TIMEOUT_MS        1000 // Disconnection threshold to activate failsafe (ms)
-#define SERIAL_STREAM_INTERVAL_MS  20  // Throttle serial stream to 10Hz to save CPU cycles
+#define SERIAL_STREAM_INTERVAL_MS  100  // Throttle serial stream to 10Hz to save CPU cycles
 
 // ==============================================================================
 // 3. RADIO PROTOCOL & DATA STRUCTURE
