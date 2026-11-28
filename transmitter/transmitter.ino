@@ -11,9 +11,7 @@
 #define BTN_D5   5       // Home / Brightness Button
 #define SW1_PIN  2       // Digital Switch 1
 #define SW2_PIN  3       // Digital Switch 2
-#define BUZZER   8       
-
-// Custom Audio Buzzer Pin
+#define BUZZER   8       // Custom Audio Buzzer Pin
 
 // Analog Pins
 #define PIN_THROTTLE A3
@@ -22,8 +20,7 @@
 #define PIN_ROLL     A0
 
 // ================= NRF24 SETUP =================
-RF24 radio(9, 10);
-// CE=9, CSN=10
+RF24 radio(9, 10);       // CE=9, CSN=10
 const byte address[6] = "00001";
 
 struct Data {
@@ -43,15 +40,15 @@ TM1637Display display(CLK_PIN, DIO_PIN);
 #define EE_BRIGHT     9
 
 // ================= STATE MACHINE DEFINITIONS =================
-enum SystemState { BOOT, CONNECTING, HOME_LOOP, SUB_MENU, VALUE_EDIT };
+enum SystemState { BOOT, HOME_LOOP, SUB_MENU, VALUE_EDIT };
 SystemState currentState = BOOT;
 
 int currentMainMenu = 0;    // 0:INFO, 1:CH5E, 2:E5CC, 3:FAct (৪টি মেনু সাইকেল)
-int currentSubMenu = 0;
-// 0:L1uE, 1:CUrU, 2:dEAd
+int currentSubMenu = 0;     // 0:L1uE, 1:CUrU, 2:dEAd
 int currentEditChannel = 0; // 0=TH, 1=YA, 2=PI, 3=RO
 bool isInsideEditing = false; 
 bool isRawDataMode = false;
+
 // Global Settings Variables
 byte curveSettings[4];    
 byte deadzoneSettings[4];  
@@ -70,10 +67,11 @@ unsigned long bootTimer = 0;
 unsigned long connTimer = 0;
 bool colonState = false;
 unsigned long lastColonBlink = 0;
+
 // Signal Drop Check Variables
 
 // সিরিয়াল পোর্ট ট্র্যাকিং ও নন-ব্লকিং প্রিন্টের গ্লোবাল ভেরিয়েবল
-bool isSerialActive = false;      // ফিক্স ১: হার্ডওয়্যার বাগ এড়ানোর আসল ট্র্যাকিং ফ্ল্যাগ
+bool isSerialActive = false;       // ফিক্স ১: হার্ডওয়্যার বাগ এড়ানোর আসল ট্র্যাকিং ফ্ল্যাগ
 unsigned long lastSerialPrint = 0; // ফিক্স ২: ডিলে ছাড়া ডাটা রিফ্রেশ করার টাইমার
 
 // ================= NEW NON-BLOCKING AUDIO ENGINE VARIABLES =================
@@ -117,17 +115,17 @@ void updateBuzzer() {
       else { noTone(BUZZER); currentSoundType = 0; }
       break;
 
-    case 2: // Value & Brightness INCREASE / Serial ON (Low to High with 70ms gap)
-      if (elapsed < 40) { tone(BUZZER, 500); }
-      else if (elapsed < 110) { noTone(BUZZER); } // 70ms Silence gap
-      else if (elapsed < 120) { tone(BUZZER, 4000); }
+    case 2: // Value & Brightness DECREASE (High to Low - টাইমিং বাড়ানো হলো)
+      if (elapsed < 50) { tone(BUZZER, 4000); }
+      else if (elapsed < 100) { noTone(BUZZER); } // 50ms গ্যাপ
+      else if (elapsed < 150) { tone(BUZZER, 600); }
       else { noTone(BUZZER); currentSoundType = 0; }
       break;
 
-    case 3: // Value & Brightness DECREASE / Serial OFF (High to Low with 70ms gap)
-      if (elapsed < 10) { tone(BUZZER, 4000); }
-      else if (elapsed < 80) { noTone(BUZZER); } // 70ms Silence gap
-      else if (elapsed < 120) { tone(BUZZER, 500); }
+    case 3: // Value & Brightness INCREASE (Low to High - টাইমিং বাড়ানো হলো)
+      if (elapsed < 50) { tone(BUZZER, 600); }
+      else if (elapsed < 100) { noTone(BUZZER); } // 50ms গ্যাপ
+      else if (elapsed < 150) { tone(BUZZER, 4000); }
       else { noTone(BUZZER); currentSoundType = 0; }
       break;
 
@@ -153,15 +151,31 @@ void updateBuzzer() {
       else { noTone(BUZZER); currentSoundType = 0; }
       break;
 
-    case 7: // Menu Navigation Sharp Click (D4 Double & Triple Click)
-      if (elapsed < 15) { tone(BUZZER, 2800); }
+    case 7: // Menu Navigation Sharp Click 
+      if (elapsed < 40) { tone(BUZZER, 2800); } // 15ms এর বদলে 40ms করা হলো
       else { noTone(BUZZER); currentSoundType = 0; }
       break;
 
-    case 8: // Settings Save Successful (Retro Game Level-Up Style)
-      if (elapsed < 30) { tone(BUZZER, 2700); }
-      else if (elapsed < 60) { noTone(BUZZER); }     // 30ms Gap
-      else if (elapsed < 110) { tone(BUZZER, 3800); } // High Reward Tone
+    case 8: // Settings Save Successful (একদম আলাদা সাউন্ড)
+      if (elapsed < 80) { tone(BUZZER, 900);tone(BUZZER, 900); }      // একটু মোটা টোন
+      else if (elapsed < 120) { noTone(BUZZER); }    // 40ms গ্যাপ
+      else if (elapsed < 220) { tone(BUZZER, 3500); tone(BUZZER, 3000); }// লম্বা এবং তীক্ষ্ণ সাকসেস টোন
+      else { noTone(BUZZER); currentSoundType = 0; }
+      break;
+      
+    case 9: // Serial ON (খুব সুন্দর ৩-ধাপের বুস্ট সাউন্ড)
+      if (elapsed < 40) { tone(BUZZER, 1200); }
+      else if (elapsed < 60) { noTone(BUZZER); }
+      else if (elapsed < 100) { tone(BUZZER, 2200); }
+      else if (elapsed < 120) { noTone(BUZZER); }
+      else if (elapsed < 180) { tone(BUZZER, 3500); }
+      else { noTone(BUZZER); currentSoundType = 0; }
+      break;
+
+    case 10: // Serial OFF (একদম স্পষ্ট ডাউনওয়ার্ড/ক্যানসেল সাউন্ড)
+      if (elapsed < 60) { tone(BUZZER, 3200); }
+      else if (elapsed < 100) { noTone(BUZZER); }
+      else if (elapsed < 250) { tone(BUZZER, 1000); } // ভারী লম্বা সাউন্ড
       else { noTone(BUZZER); currentSoundType = 0; }
       break;
   }
@@ -173,8 +187,7 @@ void checkButtons() {
   bool d4State = !digitalRead(BTN_D4);
   bool d5State = !digitalRead(BTN_D5);
 
-  if (d4State && !d4Pressed) { d4Pressed = true; d4PressTime = currentTime;
-  } 
+  if (d4State && !d4Pressed) { d4Pressed = true; d4PressTime = currentTime;} 
   else if (!d4State && d4Pressed) {
     d4Pressed = false;
     unsigned long pressDuration = currentTime - d4PressTime;
@@ -189,8 +202,7 @@ void checkButtons() {
     d4ClickCount = 0;
   }
 
-  if (d5State && !d5Pressed) { d5Pressed = true; d5PressTime = currentTime;
-  } 
+  if (d5State && !d5Pressed) { d5Pressed = true; d5PressTime = currentTime;} 
   else if (!d5State && d5Pressed) {
     d5Pressed = false;
     unsigned long pressDuration = currentTime - d5PressTime;
@@ -200,7 +212,6 @@ void checkButtons() {
     }
   }
 
-  // checkButtons() ফাংশনের একদম নিচে D5 এর এই অংশটুকু শুধু এডিট করো:
   if (d5ClickCount > 0 && (currentTime - lastD5Check >= 700) && !d5Pressed) { // ৩৫০ বদলে ৭০০ করা হলো
     handleD5Action(d5ClickCount, false, false);
     d5ClickCount = 0;
@@ -276,10 +287,6 @@ void updateDisplay() {
   switch (currentState) {
     case BOOT: displayString("0__0", true); break;
     
-    case CONNECTING:
-      if (curTime - lastColonBlink >= 500) { colonState = !colonState; lastColonBlink = curTime; }
-      displayString("----", colonState); break;
-
     case HOME_LOOP:
       // ================= পরিবর্তন ১: ১ম পজিশনে ৪-চ্যানেল লাইভ ইনফো স্ক্রিন =================
       if (currentMainMenu == 0) {
@@ -340,8 +347,7 @@ void updateDisplay() {
 
     case VALUE_EDIT:
       if (currentMainMenu == 1 && currentSubMenu == 0) { 
-        int rawVal = 0;
-        int processedValue = 0; int percentage = 0;
+        int rawVal = 0; int processedValue = 0; int percentage = 0;
         
         if (currentEditChannel == 0) {
           rawVal = analogRead(PIN_THROTTLE);
@@ -360,7 +366,8 @@ void updateDisplay() {
         if (isRawDataMode && currentEditChannel <= 3) {
           sprintf(buf, "%04d", finalDisplayRaw);
           displayString(buf);
-        } else {
+        } 
+        else {
                if (currentEditChannel == 0) { sprintf(buf, "th%02d", percentage);
           displayString(buf, true); }
           else if (currentEditChannel == 1) { sprintf(buf, "4A%02d", percentage);
@@ -390,27 +397,23 @@ void handleD4Action(int clicks, bool longPress, bool quickExit) {
 
   if (currentState == HOME_LOOP) {
     if (clicks == 1) {
-      // ================= পরিবর্তন ২: ইনফো স্ক্রিনে (currentMainMenu == 0) সিঙ্গেল ক্লিক লক =================
+
       if (currentMainMenu == 0) {
-        return; // কোনো কাজ করবে না, এটি সেটিংস নয় জাস্ট ইনফো ডিসপ্লে
+        return; //its a info display
       }
+      else if (currentMainMenu == 1) { currentState = SUB_MENU; currentSubMenu = 0; triggerSound(1); }
       else if (currentMainMenu == 2) { triggerSound(1); runAutoEscCalibration(); } 
       else if (currentMainMenu == 3) { triggerSound(1); triggerFactoryResetMode(); } 
-      else if (currentMainMenu == 1) { currentState = SUB_MENU; currentSubMenu = 0; triggerSound(1); }
     }
-    // ৪টি মেইন মেনু সাইকেল ঘোরানোর জন্য লুপের ব্যাপ্তি % 3 থেকে বাড়িয়ে % 4 করা হলো
+    //    //
     else if (clicks == 2) { currentMainMenu = (currentMainMenu + 1) % 4; triggerSound(7); } 
     else if (clicks == 3) { currentMainMenu = (currentMainMenu - 1 + 4) % 4; triggerSound(7); }
   } 
   else if (currentState == SUB_MENU) {
-    if (longPress) { currentState = HOME_LOOP;
-      triggerSound(4); } 
-    else if (clicks == 1) { currentState = VALUE_EDIT; currentEditChannel = 0;
-      isInsideEditing = false; isRawDataMode = false; triggerSound(1); }
-    else if (clicks == 2) { currentSubMenu = (currentSubMenu + 1) % 3;
-      triggerSound(2); } 
-    else if (clicks == 3) { currentSubMenu = (currentSubMenu - 1 + 3) % 3;
-      triggerSound(3); } 
+    if (longPress) { currentState = HOME_LOOP; triggerSound(4); } 
+    else if (clicks == 1) { currentState = VALUE_EDIT; currentEditChannel = 0; isInsideEditing = false; isRawDataMode = false; triggerSound(1); }
+    else if (clicks == 2) { currentSubMenu = (currentSubMenu + 1) % 3; triggerSound(7); } 
+    else if (clicks == 3) { currentSubMenu = (currentSubMenu - 1 + 3) % 3; triggerSound(7); } 
   } 
   else if (currentState == VALUE_EDIT) {
     if (longPress) {
@@ -423,19 +426,17 @@ void handleD4Action(int clicks, bool longPress, bool quickExit) {
 
     if (clicks == 1) { 
       if (currentMainMenu == 1 && currentSubMenu == 0) {
-        if (currentEditChannel <= 3) { isRawDataMode = !isRawDataMode;
-          triggerSound(1); } 
-      } else { 
-        if (!isInsideEditing) { isInsideEditing = true;
-          triggerSound(1); } 
-        else { saveCurrentStateToEEPROM(); isInsideEditing = false; triggerSound(1);
-        }
+        if (currentEditChannel <= 3) { isRawDataMode = !isRawDataMode; triggerSound(1); } 
+        } 
+        else { 
+          if (!isInsideEditing) { isInsideEditing = true; triggerSound(1); } 
+          else { saveCurrentStateToEEPROM(); isInsideEditing = false; triggerSound(8);}
       }
     }
     else if (clicks == 2) { 
       if (currentMainMenu == 1 && currentSubMenu == 0) { 
         currentEditChannel = (currentEditChannel + 1) % 6;
-        isRawDataMode = false; triggerSound(2);
+        isRawDataMode = false; triggerSound(7);
       } 
       else if (isInsideEditing) { 
         triggerSound(2);
@@ -451,7 +452,7 @@ void handleD4Action(int clicks, bool longPress, bool quickExit) {
     else if (clicks == 3) { 
       if (currentMainMenu == 1 && currentSubMenu == 0) { 
         currentEditChannel = (currentEditChannel - 1 + 6) % 6;
-        isRawDataMode = false; triggerSound(3);
+        isRawDataMode = false; triggerSound(7);
       }
       else if (isInsideEditing) { 
         triggerSound(3);
@@ -486,25 +487,25 @@ void handleD5Action(int clicks, bool longPress, bool quickExit) {
     if (displayBrightness > 0) displayBrightness--;
     display.setBrightness(displayBrightness); 
     EEPROM.update(EE_BRIGHT, displayBrightness); 
-    triggerSound(3); // ব্রাইটনেস হ্রাস (High to Low Tone)
+    triggerSound(2); // ব্রাইটনেস হ্রাস (High to Low Tone)
   }
   // --- বাগ ফিক্স ও সাউন্ড: ট্রিপল ক্লিকে ব্রাইটনেস বাড়বে ---
   else if (clicks == 3) { 
     if (displayBrightness < 7) displayBrightness++;
     display.setBrightness(displayBrightness); 
     EEPROM.update(EE_BRIGHT, displayBrightness); 
-    triggerSound(2); // ব্রাইটনেস বৃদ্ধি (Low to High Tone)
+    triggerSound(3); // ব্রাইটনেস বৃদ্ধি (Low to High Tone)
   }
   // --- সিরিয়াল মনিটর অন/অফ স্পেশাল সাউন্ড ---
   else if (clicks == 5) {
     if (!isSerialActive) { 
       isSerialActive = true;
       Serial.begin(115200);
-      triggerSound(2); // সিরিয়াল অন (Upward Success Tone)
+      triggerSound(9); // সিরিয়াল অন (Upward Success Tone)
     } else {
       isSerialActive = false;
       Serial.end();
-      triggerSound(3); // সিরিয়াল অফ (Downward Cancel Tone)
+      triggerSound(10); // সিরিয়াল অফ (Downward Cancel Tone)
     }
   }
 }
