@@ -1,7 +1,6 @@
 #include <SPI.h>
 #include <nRF24L01.h>
 #include <RF24.h>
-#include <Servo.h>
 
 // =====================================================
 // NRF24
@@ -26,10 +25,10 @@ Data data;
 // =====================================================
 // ESC
 // =====================================================
-Servo escThrottle;
-Servo escYaw;
-Servo escPitch;
-Servo escRoll;
+const int pinThrottle = 6;
+const int pinYaw      = 9;
+const int pinPitch    = 5;
+const int pinRoll     = 3;
 
 // =====================================================
 // LED PINS
@@ -318,15 +317,16 @@ void setup() {
   Serial.begin(115200); 
   Serial.println(F("--- Drone Receiver Initialized ---"));
   // ================= ESC =================
-  escThrottle.attach(6); // THROTTLE
-  escYaw.attach(9);      // YAW
-  escPitch.attach(5);    // PITCH
-  escRoll.attach(3);     // ROLL
+  pinMode(pinThrottle, OUTPUT);
+  pinMode(pinYaw, OUTPUT);
+  pinMode(pinPitch, OUTPUT);
+  pinMode(pinRoll, OUTPUT);
 
-  escThrottle.writeMicroseconds(1000);
-  escYaw.writeMicroseconds(1500);
-  escPitch.writeMicroseconds(1500);
-  escRoll.writeMicroseconds(1500);
+  // প্রথমবার আর্ম/স্টার্ট করার জন্য প্রাথমিক সিগন্যাল (0-255 স্কেলে)
+  analogWrite(pinThrottle, map(1000, 1000, 2000, 13, 26)); 
+  analogWrite(pinYaw,      map(1500, 1000, 2000, 13, 26));
+  analogWrite(pinPitch,    map(1500, 1000, 2000, 13, 26));
+  analogWrite(pinRoll,     map(1500, 1000, 2000, 13, 26));
 
   // ================= LEDs =================
   pinMode(FRONT_LED, OUTPUT);
@@ -394,10 +394,10 @@ void loop() {
   // =================================================
   // ESC OUTPUT
   // =================================================
-  escThrottle.writeMicroseconds(data.throttle);
-  escYaw.writeMicroseconds(data.yaw);
-  escPitch.writeMicroseconds(data.pitch);
-  escRoll.writeMicroseconds(data.roll);
+  analogWrite(pinThrottle, map(data.throttle, 1000, 2000, 13, 26));
+  analogWrite(pinYaw,      map(data.yaw,      1000, 2000, 13, 26));
+  analogWrite(pinPitch,    map(data.pitch,    1000, 2000, 13, 26));
+  analogWrite(pinRoll,     map(data.roll,     1000, 2000, 13, 26));
 
   // ফেইলসেফ মোডে থাকলে সুইচের ক্যালকুলেশন বাইপাস করা হবে
   if (!inFailsafe) {
