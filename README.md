@@ -11,14 +11,8 @@ A DIY, long-range **2.4 GHz 6/7-channel Universal RC Transmitter & Receiver** sy
 > **Companion Repository (PC Key-Mapping & Gaming Software):**
 > Want to use this RC transmitter/receiver to play PC games (e.g., *Need for Speed* / car racing, FPS, or flight sims) via keyboard & mouse emulation?
 > Visit the synchronized companion repository: **[Universal-RC-PC-Gamepad-Bridge](https://github.com/Arkadip2007/Universal-RC-PC-Gamepad-Bridge)**.
-
----
-
-## Live Gameplay Demo (Click Image to Watch on YouTube)
-
-[![Game Play with DIY controller | Home maid universal Transmitter and Receiver](docs/images/nfs_gameplay_demo.jpg)](https://youtu.be/wHDnRV4UjGA?si=zFA34A4zPVoEdpAl)
-
-> **Click the photo above to watch the full Need for Speed (NFS) gameplay demo on YouTube** using the Mode 2 Arduino Uno R3 Transmitter, USB-connected Arduino Nano Receiver, and **[Universal-RC-PC-Gamepad-Bridge](https://github.com/Arkadip2007/Universal-RC-PC-Gamepad-Bridge)**.
+>
+> **▶ Live Control Demo (YouTube):** [Watch the Need for Speed wireless controller gameplay demo on YouTube](https://youtu.be/wHDnRV4UjGA?si=zFA34A4zPVoEdpAl) powered by this Transmitter/Receiver and the PC Gamepad Bridge.
 
 ---
 
@@ -138,4 +132,4 @@ Consumed directly by **[Universal-RC-PC-Gamepad-Bridge](https://github.com/Arkad
    - [`docs/Transmitter_User_Manual_BN.md`](docs/Transmitter_User_Manual_BN.md)
    - [`docs/Transmitter_Code_Evolution_Summary_BN.md`](docs/Transmitter_Code_Evolution_Summary_BN.md)
    - [`docs/Receiver_Documentation_BN.md`](docs/Receiver_Documentation_BN.md)
-3. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the GitFlow PR -> UAT Pre-release -> Release workflow.
+3. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the protected `main` branch rules and GitFlow PR -> UAT Pre-release -> Release workflow.
