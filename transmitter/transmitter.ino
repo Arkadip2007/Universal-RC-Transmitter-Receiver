@@ -43,7 +43,7 @@ TM1637Display display(CLK_PIN, DIO_PIN);
 #define EE_BRIGHT     9
 
 // ================= STATE MACHINE DEFINITIONS =================
-enum SystemState { BOOT, CONNECTING, HOME_LOOP, SUB_MENU, VALUE_EDIT, SIGNAL_LOST };
+enum SystemState { BOOT, CONNECTING, HOME_LOOP, SUB_MENU, VALUE_EDIT };
 SystemState currentState = BOOT;
 
 int currentMainMenu = 0;    // 0:INFO, 1:CH5E, 2:E5CC, 3:FAct (৪টি মেনু সাইকেল)
@@ -71,8 +71,10 @@ unsigned long connTimer = 0;
 bool colonState = false;
 unsigned long lastColonBlink = 0;
 // Signal Drop Check Variables
-int failedTxCount = 0;
-bool isCurrentlyLost = false;
+
+// সিরিয়াল পোর্ট ট্র্যাকিং ও নন-ব্লকিং প্রিন্টের গ্লোবাল ভেরিয়েবল
+bool isSerialActive = false;      // ফিক্স ১: হার্ডওয়্যার বাগ এড়ানোর আসল ট্র্যাকিং ফ্ল্যাগ
+unsigned long lastSerialPrint = 0; // ফিক্স ২: ডিলে ছাড়া ডাটা রিফ্রেশ করার টাইমার
 
 // Non-blocking Buzzer Variables
 unsigned long buzzerTargetTime = 0;
@@ -148,11 +150,6 @@ void updateBuzzer() {
       } break;
     case 6: buzzerPeriod = 4; buzzerTargetTime = now + 600; currentSoundType = 0; break;
     case 7: buzzerPeriod = 2; buzzerTargetTime = now + 15; currentSoundType = 0; break;
-    case 8: 
-      if (buzzerTargetTime == 0 && (now - buzzerSequenceTime >= 400)) {
-        buzzerPeriod = 2;
-        buzzerTargetTime = now + 150; buzzerSequenceTime = now;
-      } break;
   }
 }
 
@@ -189,7 +186,8 @@ void checkButtons() {
     }
   }
 
-  if (d5ClickCount > 0 && (currentTime - lastD5Check >= 350) && !d5Pressed) {
+  // checkButtons() ফাংশনের একদম নিচে D5 এর এই অংশটুকু শুধু এডিট করো:
+  if (d5ClickCount > 0 && (currentTime - lastD5Check >= 700) && !d5Pressed) { // ৩৫০ বদলে ৭০০ করা হলো
     handleD5Action(d5ClickCount, false, false);
     d5ClickCount = 0;
   }
@@ -260,8 +258,7 @@ void displayString(const char* str, bool showColon = false) {
 void updateDisplay() {
   unsigned long curTime = millis();
   char buf[5];
-  if (currentState == SIGNAL_LOST) { displayString("LO5t"); return; }
-
+  
   switch (currentState) {
     case BOOT: displayString("0__0", true); break;
     case CONNECTING:
@@ -376,11 +373,6 @@ void updateDisplay() {
 
 // ================= ACTION HANDLERS =================
 void handleD4Action(int clicks, bool longPress, bool quickExit) {
-  if (currentState == SIGNAL_LOST || currentState == CONNECTING) {
-    if (clicks == 1) { currentState = HOME_LOOP;
-      currentMainMenu = 0; triggerSound(1); }
-    return;
-  }
 
   if (currentState == HOME_LOOP) {
     if (clicks == 1) {
@@ -462,7 +454,6 @@ void handleD4Action(int clicks, bool longPress, bool quickExit) {
 }
 
 void handleD5Action(int clicks, bool longPress, bool quickExit) {
-  if (currentState == SIGNAL_LOST) return;
   if (currentState == VALUE_EDIT && clicks == 1 && currentMainMenu == 1 && currentSubMenu > 0 && !isInsideEditing) {
     currentEditChannel = (currentEditChannel + 1) % 4;
     triggerSound(1); return;
@@ -470,11 +461,34 @@ void handleD5Action(int clicks, bool longPress, bool quickExit) {
   
   if (currentState == VALUE_EDIT && clicks == 1) { isInsideEditing = false; loadSettingsFromEEPROM();
     currentState = HOME_LOOP; triggerSound(4); return; }
-  if (clicks == 1 && currentState != BOOT) { currentState = HOME_LOOP; triggerSound(1);
+
+  // মেইন বাটন ক্লিক অ্যাকশন চেইন (১, ২, ৩ এবং ৫ ক্লিকের জন্য আলাদা ঘর)
+  if (clicks == 1) {
+    if (currentState != BOOT) { currentState = HOME_LOOP; triggerSound(1); }
   }
-  else if (clicks == 2) { if (displayBrightness < 7) displayBrightness++; display.setBrightness(displayBrightness); EEPROM.update(EE_BRIGHT, displayBrightness); triggerSound(2);
+  else if (clicks == 2) { 
+    if (displayBrightness < 7) displayBrightness++; 
+    display.setBrightness(displayBrightness); 
+    EEPROM.update(EE_BRIGHT, displayBrightness); 
+    triggerSound(2);
   }
-  else if (clicks == 3) { if (displayBrightness > 0) displayBrightness--; display.setBrightness(displayBrightness); EEPROM.update(EE_BRIGHT, displayBrightness); triggerSound(3);
+  else if (clicks == 3) { 
+    if (displayBrightness > 0) displayBrightness--; 
+    display.setBrightness(displayBrightness); 
+    EEPROM.update(EE_BRIGHT, displayBrightness); 
+    triggerSound(3);
+  }
+  // handleD5Action() এর একদম নিচে ৫ ক্লিকের এই অংশটুকু শুধু রিপ্লেস করুন:
+  else if (clicks == 5) {
+    if (!isSerialActive) { 
+      isSerialActive = true;
+      Serial.begin(115200);
+      triggerSound(5); // অন হওয়ার ৩টি কুইক বিপ
+    } else {
+      isSerialActive = false;
+      Serial.end();
+      triggerSound(4); // অফ হওয়ার ১টি লম্বা বিপ
+    }
   }
 }
 
@@ -556,6 +570,8 @@ void setup() {
   bootTimer = millis();
   currentState = BOOT;
   triggerSound(5);
+
+  
 }
 
 // ================= CORE LOOP =================
@@ -578,6 +594,20 @@ void loop() {
   data.sw1 = !digitalRead(SW1_PIN);
   data.sw2 = !digitalRead(SW2_PIN);
 
+  // loop() এর ভেতরের পুরানো সিরিয়াল ব্লক কেটে শুধু এইটুকু বসান:
+  if (isSerialActive) { 
+    if (currentMillis - lastSerialPrint >= 10) { // প্রতি ১০০ms পর পর প্রিন্ট হবে (১ সেকেন্ডে ১০ বার)
+      lastSerialPrint = currentMillis;
+      
+      Serial.print("TH: ");  Serial.print(data.throttle); Serial.print(" | ");
+      Serial.print("YA: ");  Serial.print(data.yaw);      Serial.print(" | ");
+      Serial.print("PI: ");  Serial.print(data.pitch);    Serial.print(" | ");
+      Serial.print("RO: ");  Serial.print(data.roll);     Serial.print(" | ");
+      Serial.print("SW1: "); Serial.print(data.sw1 ? "HIGH" : "LOW"); Serial.print(" | ");
+      Serial.print("SW2: "); Serial.println(data.sw2 ? "HIGH" : "LOW");
+    }
+  }
+
   // --- TRANSMISSION ---
   bool txSuccess = radio.write(&data, sizeof(data));
 
@@ -589,15 +619,5 @@ void loop() {
     if (txSuccess || (currentMillis - connTimer >= 60000)) currentState = HOME_LOOP;
   }
 
-  if (txSuccess) {
-    failedTxCount = 0;
-    if (isCurrentlyLost) { isCurrentlyLost = false;
-      if (currentState == SIGNAL_LOST) { currentState = HOME_LOOP; triggerSound(1); } }
-  } else {
-    if (currentState != BOOT && currentState != CONNECTING) failedTxCount++;
-  }
-  if (failedTxCount > 50 && !isCurrentlyLost && (currentState != BOOT && currentState != CONNECTING)) {
-    isCurrentlyLost = true;
-    currentState = SIGNAL_LOST; triggerSound(8); 
-  }
+  
 }
