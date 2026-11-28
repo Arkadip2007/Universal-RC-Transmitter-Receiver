@@ -11,7 +11,9 @@
 #define BTN_D5   5       // Home / Brightness Button
 #define SW1_PIN  2       // Digital Switch 1
 #define SW2_PIN  3       // Digital Switch 2
-#define BUZZER   8       // Custom Audio Buzzer Pin
+#define BUZZER   8       
+
+// Custom Audio Buzzer Pin
 
 // Analog Pins
 #define PIN_THROTTLE A3
@@ -20,7 +22,8 @@
 #define PIN_ROLL     A0
 
 // ================= NRF24 SETUP =================
-RF24 radio(9, 10);       // CE=9, CSN=10
+RF24 radio(9, 10);
+// CE=9, CSN=10
 const byte address[6] = "00001";
 
 struct Data {
@@ -40,15 +43,15 @@ TM1637Display display(CLK_PIN, DIO_PIN);
 #define EE_BRIGHT     9
 
 // ================= STATE MACHINE DEFINITIONS =================
-enum SystemState { BOOT, HOME_LOOP, SUB_MENU, VALUE_EDIT };
+enum SystemState { BOOT, CONNECTING, HOME_LOOP, SUB_MENU, VALUE_EDIT };
 SystemState currentState = BOOT;
 
 int currentMainMenu = 0;    // 0:INFO, 1:CH5E, 2:E5CC, 3:FAct (৪টি মেনু সাইকেল)
-int currentSubMenu = 0;     // 0:L1uE, 1:CUrU, 2:dEAd
+int currentSubMenu = 0;
+// 0:L1uE, 1:CUrU, 2:dEAd
 int currentEditChannel = 0; // 0=TH, 1=YA, 2=PI, 3=RO
 bool isInsideEditing = false; 
 bool isRawDataMode = false;
-
 // Global Settings Variables
 byte curveSettings[4];    
 byte deadzoneSettings[4];  
@@ -67,11 +70,10 @@ unsigned long bootTimer = 0;
 unsigned long connTimer = 0;
 bool colonState = false;
 unsigned long lastColonBlink = 0;
-
 // Signal Drop Check Variables
 
 // সিরিয়াল পোর্ট ট্র্যাকিং ও নন-ব্লকিং প্রিন্টের গ্লোবাল ভেরিয়েবল
-bool isSerialActive = false;       // ফিক্স ১: হার্ডওয়্যার বাগ এড়ানোর আসল ট্র্যাকিং ফ্ল্যাগ
+bool isSerialActive = false;      // ফিক্স ১: হার্ডওয়্যার বাগ এড়ানোর আসল ট্র্যাকিং ফ্ল্যাগ
 unsigned long lastSerialPrint = 0; // ফিক্স ২: ডিলে ছাড়া ডাটা রিফ্রেশ করার টাইমার
 
 // ================= NEW NON-BLOCKING AUDIO ENGINE VARIABLES =================
@@ -187,7 +189,8 @@ void checkButtons() {
   bool d4State = !digitalRead(BTN_D4);
   bool d5State = !digitalRead(BTN_D5);
 
-  if (d4State && !d4Pressed) { d4Pressed = true; d4PressTime = currentTime;} 
+  if (d4State && !d4Pressed) { d4Pressed = true; d4PressTime = currentTime;
+  } 
   else if (!d4State && d4Pressed) {
     d4Pressed = false;
     unsigned long pressDuration = currentTime - d4PressTime;
@@ -202,7 +205,8 @@ void checkButtons() {
     d4ClickCount = 0;
   }
 
-  if (d5State && !d5Pressed) { d5Pressed = true; d5PressTime = currentTime;} 
+  if (d5State && !d5Pressed) { d5Pressed = true; d5PressTime = currentTime;
+  } 
   else if (!d5State && d5Pressed) {
     d5Pressed = false;
     unsigned long pressDuration = currentTime - d5PressTime;
@@ -212,6 +216,7 @@ void checkButtons() {
     }
   }
 
+  // checkButtons() ফাংশনের একদম নিচে D5 এর এই অংশটুকু শুধু এডিট করো:
   if (d5ClickCount > 0 && (currentTime - lastD5Check >= 700) && !d5Pressed) { // ৩৫০ বদলে ৭০০ করা হলো
     handleD5Action(d5ClickCount, false, false);
     d5ClickCount = 0;
@@ -287,6 +292,10 @@ void updateDisplay() {
   switch (currentState) {
     case BOOT: displayString("0__0", true); break;
     
+    case CONNECTING:
+      if (curTime - lastColonBlink >= 500) { colonState = !colonState; lastColonBlink = curTime; }
+      displayString("----", colonState); break;
+
     case HOME_LOOP:
       // ================= পরিবর্তন ১: ১ম পজিশনে ৪-চ্যানেল লাইভ ইনফো স্ক্রিন =================
       if (currentMainMenu == 0) {
@@ -347,7 +356,8 @@ void updateDisplay() {
 
     case VALUE_EDIT:
       if (currentMainMenu == 1 && currentSubMenu == 0) { 
-        int rawVal = 0; int processedValue = 0; int percentage = 0;
+        int rawVal = 0;
+        int processedValue = 0; int percentage = 0;
         
         if (currentEditChannel == 0) {
           rawVal = analogRead(PIN_THROTTLE);
@@ -366,8 +376,7 @@ void updateDisplay() {
         if (isRawDataMode && currentEditChannel <= 3) {
           sprintf(buf, "%04d", finalDisplayRaw);
           displayString(buf);
-        } 
-        else {
+        } else {
                if (currentEditChannel == 0) { sprintf(buf, "th%02d", percentage);
           displayString(buf, true); }
           else if (currentEditChannel == 1) { sprintf(buf, "4A%02d", percentage);
@@ -397,23 +406,27 @@ void handleD4Action(int clicks, bool longPress, bool quickExit) {
 
   if (currentState == HOME_LOOP) {
     if (clicks == 1) {
-
+      // ================= পরিবর্তন ২: ইনফো স্ক্রিনে (currentMainMenu == 0) সিঙ্গেল ক্লিক লক =================
       if (currentMainMenu == 0) {
-        return; //its a info display
+        return; // কোনো কাজ করবে না, এটি সেটিংস নয় জাস্ট ইনফো ডিসপ্লে
       }
       else if (currentMainMenu == 1) { currentState = SUB_MENU; currentSubMenu = 0; triggerSound(1); }
       else if (currentMainMenu == 2) { triggerSound(1); runAutoEscCalibration(); } 
       else if (currentMainMenu == 3) { triggerSound(1); triggerFactoryResetMode(); } 
     }
-    //    //
+    // ৪টি মেইন মেনু সাইকেল ঘোরানোর জন্য লুপের ব্যাপ্তি % 3 থেকে বাড়িয়ে % 4 করা হলো
     else if (clicks == 2) { currentMainMenu = (currentMainMenu + 1) % 4; triggerSound(7); } 
     else if (clicks == 3) { currentMainMenu = (currentMainMenu - 1 + 4) % 4; triggerSound(7); }
   } 
   else if (currentState == SUB_MENU) {
-    if (longPress) { currentState = HOME_LOOP; triggerSound(4); } 
-    else if (clicks == 1) { currentState = VALUE_EDIT; currentEditChannel = 0; isInsideEditing = false; isRawDataMode = false; triggerSound(1); }
-    else if (clicks == 2) { currentSubMenu = (currentSubMenu + 1) % 3; triggerSound(7); } 
-    else if (clicks == 3) { currentSubMenu = (currentSubMenu - 1 + 3) % 3; triggerSound(7); } 
+    if (longPress) { currentState = HOME_LOOP;
+      triggerSound(4); } 
+    else if (clicks == 1) { currentState = VALUE_EDIT; currentEditChannel = 0;
+      isInsideEditing = false; isRawDataMode = false; triggerSound(1); }
+    else if (clicks == 2) { currentSubMenu = (currentSubMenu + 1) % 3;
+      triggerSound(7); } 
+    else if (clicks == 3) { currentSubMenu = (currentSubMenu - 1 + 3) % 3;
+      triggerSound(7); } 
   } 
   else if (currentState == VALUE_EDIT) {
     if (longPress) {
@@ -426,11 +439,13 @@ void handleD4Action(int clicks, bool longPress, bool quickExit) {
 
     if (clicks == 1) { 
       if (currentMainMenu == 1 && currentSubMenu == 0) {
-        if (currentEditChannel <= 3) { isRawDataMode = !isRawDataMode; triggerSound(1); } 
-        } 
-        else { 
-          if (!isInsideEditing) { isInsideEditing = true; triggerSound(1); } 
-          else { saveCurrentStateToEEPROM(); isInsideEditing = false; triggerSound(8);}
+        if (currentEditChannel <= 3) { isRawDataMode = !isRawDataMode;
+          triggerSound(1); } 
+      } else { 
+        if (!isInsideEditing) { isInsideEditing = true;
+          triggerSound(1); } 
+        else { saveCurrentStateToEEPROM(); isInsideEditing = false; triggerSound(8);
+        }
       }
     }
     else if (clicks == 2) { 
