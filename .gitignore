@@ -1,0 +1,11 @@
+*.hex
+*.elf
+*.bin
+*.eep
+build/
+dist/
+stage/
+release_assets/
+*.zip
+.DS_Store
+Thumbs.db

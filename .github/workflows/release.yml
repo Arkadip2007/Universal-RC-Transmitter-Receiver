@@ -1,0 +1,175 @@
+name: Release & Package Microcontroller Firmware
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag (e.g. v7.1.0-uat.1 for UAT or v7.1.0 for Production)"
+        required: true
+        type: string
+      release_stage:
+        description: "Release Stage"
+        required: true
+        default: "uat-prerelease"
+        type: choice
+        options:
+          - uat-prerelease
+          - production-release
+      release_title:
+        description: "Optional custom release title (leave blank for automatic title)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  build-and-release:
+    name: Compile Firmware (.hex) & Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout full git history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine release metadata
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.version }}"
+            TAG="${TAG## }"
+            TAG="${TAG%% }"
+            case "$TAG" in
+              v*) ;;
+              *) TAG="v$TAG" ;;
+            esac
+            if [ "${{ inputs.release_stage }}" = "uat-prerelease" ]; then
+              IS_PRE="true"
+            else
+              IS_PRE="false"
+            fi
+            TITLE="${{ inputs.release_title }}"
+
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            if ! git rev-parse "$TAG" >/dev/null 2>&1; then
+              git tag -a "$TAG" -m "Release $TAG"
+              git push origin "$TAG"
+            fi
+          else
+            TAG="${{ github.ref_name }}"
+            LOWER=$(echo "$TAG" | tr '[:upper:]' '[:lower:]')
+            if echo "$LOWER" | grep -qE -- '-(uat|rc|alpha|beta|morse)'; then
+              IS_PRE="true"
+            else
+              IS_PRE="false"
+            fi
+            TITLE=""
+          fi
+
+          if [ -z "$TITLE" ]; then
+            if echo "$TAG" | grep -qi "morse"; then
+              TITLE="$TAG (Morse Test Edition)"
+            elif [ "$IS_PRE" = "true" ]; then
+              TITLE="$TAG (UAT Pre-release)"
+            else
+              TITLE="$TAG"
+            fi
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
+          echo "title=$TITLE" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install AVR core and libraries
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr
+          arduino-cli lib update-index
+          arduino-cli lib install "RF24" "TM1637" "Servo" || true
+
+      - name: Compile & package microcontroller firmware
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          mkdir -p dist/transmitter dist/receiver stage/transmitter stage/receiver release_assets
+
+          arduino-cli compile --fqbn arduino:avr:uno --output-dir dist/transmitter transmitter
+          arduino-cli compile --fqbn arduino:avr:nano --output-dir dist/receiver receiver
+
+          cp transmitter/transmitter.ino stage/transmitter/
+          cp dist/transmitter/*.hex stage/transmitter/
+          cp receiver/receiver.ino stage/receiver/
+          cp dist/receiver/*.hex stage/receiver/
+
+          cp dist/transmitter/transmitter.ino.hex "release_assets/transmitter-${TAG}-uno.hex"
+          cp dist/receiver/receiver.ino.hex "release_assets/receiver-${TAG}-nano.hex"
+
+          if [ -d docs ]; then
+            cp -r docs stage/
+          fi
+          [ -f README.md ] && cp README.md stage/
+
+          cat <<EOF > stage/FLASHING_GUIDE.txt
+          Universal RC Transmitter & Receiver Firmware (${TAG})
+          ======================================================
+          Option A - Arduino IDE (.ino source):
+            1. Install libraries: RF24 (TMRh20) and TM1637 (Avishay Orpaz)
+            2. Flash transmitter/transmitter.ino -> Arduino Uno R3
+            3. Flash receiver/receiver.ino       -> Arduino Nano
+
+          Option B - Pre-compiled .hex binaries (avrdude / XLoader):
+            - transmitter-${TAG}-uno.hex  -> Arduino Uno (ATmega328P @ 115200 baud)
+            - receiver-${TAG}-nano.hex    -> Arduino Nano (ATmega328P)
+
+          PC Gamepad Bridge Companion Repo:
+            https://github.com/Arkadip2007/Universal-RC-PC-Gamepad-Bridge
+            (Press D5 x 6 clicks on V5-V7 Transmitter to enable 115200 baud RX telemetry)
+          EOF
+
+          (cd stage && zip -r "../release_assets/Universal-RC-Firmware-${TAG}.zip" .)
+          ls -lh release_assets/
+
+      - name: Generate categorized PR release notes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CURRENT_TAG: ${{ steps.meta.outputs.tag }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          REPO_KIND: firmware
+          OUTPUT_FILE: release_notes.md
+        run: |
+          python3 .github/scripts/generate_release_notes.py
+          cat release_notes.md
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          TITLE="${{ steps.meta.outputs.title }}"
+          IS_PRE="${{ steps.meta.outputs.is_prerelease }}"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$IS_PRE" = "true" ]; then
+              gh release edit "$TAG" --title "$TITLE" --notes-file release_notes.md --prerelease
+            else
+              gh release edit "$TAG" --title "$TITLE" --notes-file release_notes.md --prerelease=false
+            fi
+            gh release upload "$TAG" release_assets/* --clobber
+          else
+            if [ "$IS_PRE" = "true" ]; then
+              gh release create "$TAG" release_assets/* --title "$TITLE" --notes-file release_notes.md --prerelease
+            else
+              gh release create "$TAG" release_assets/* --title "$TITLE" --notes-file release_notes.md
+            fi
+          fi

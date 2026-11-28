@@ -1,0 +1,52 @@
+name: Arduino Firmware CI
+
+on:
+  pull_request:
+    branches: [development, main]
+  push:
+    branches: [development, main]
+
+jobs:
+  compile:
+    name: Compile TX (Arduino Uno) & RX (Arduino Nano)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install AVR core and libraries
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr
+          arduino-cli lib update-index
+          arduino-cli lib install "RF24" "TM1637" "Servo" || true
+
+      - name: Compile Transmitter (Arduino Uno)
+        run: |
+          if [ -f transmitter/transmitter.ino ]; then
+            mkdir -p build/transmitter
+            arduino-cli compile --fqbn arduino:avr:uno --output-dir build/transmitter transmitter
+          else
+            echo "No transmitter/transmitter.ino yet; skipping."
+          fi
+
+      - name: Compile Receiver (Arduino Nano)
+        run: |
+          if [ -f receiver/receiver.ino ]; then
+            mkdir -p build/receiver
+            arduino-cli compile --fqbn arduino:avr:nano --output-dir build/receiver receiver
+          else
+            echo "No receiver/receiver.ino yet; skipping."
+          fi
+
+      - name: Upload compiled firmware artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compiled-firmware-hex
+          path: build/**/*.hex
+          if-no-files-found: ignore

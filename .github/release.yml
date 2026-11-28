@@ -1,0 +1,31 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+    authors:
+      - dependabot
+  categories:
+    - title: "🚀 Features"
+      labels:
+        - feat
+        - feature
+        - enhancement
+    - title: "🐛 Bug Fixes"
+      labels:
+        - fix
+        - bug
+        - bugfix
+    - title: "⚡ Improvements & CI"
+      labels:
+        - perf
+        - refactor
+        - ci
+        - build
+    - title: "📚 Documentation"
+      labels:
+        - docs
+    - title: "📦 Releases & Maintenance"
+      labels:
+        - release
+        - chore
+      default: true
