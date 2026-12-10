@@ -4,15 +4,15 @@
 [![Firmware Release](https://github.com/Arkadip2007/Universal-RC-Transmitter-Receiver/actions/workflows/release.yml/badge.svg)](https://github.com/Arkadip2007/Universal-RC-Transmitter-Receiver/actions/workflows/release.yml)
 [![Platform](https://img.shields.io/badge/Platform-Arduino%20Uno%20%2F%20Nano%20(ATmega328P)-00979D?logo=arduino)](https://www.arduino.cc/)
 [![Radio](https://img.shields.io/badge/Radio-nRF24L01%2B%20PA%2BLNA%202.4GHz-blue)](#hardware-architecture--pinouts)
-[![Companion App](https://img.shields.io/badge/PC%20Game%20Bridge-Universal--RC--PC--Gamepad--Bridge-f72585)](https://github.com/Arkadip2007/Universal-RC-PC-Gamepad-Bridge)
+[![Companion App](https://img.shields.io/badge/PC%20Game%20Bridge-Universal--RC--PC--Gamepad--Bridge%20v7.2.6-38BDF8)](https://github.com/Arkadip2007/Universal-RC-PC-Gamepad-Bridge)
 
 A DIY, long-range **2.4 GHz 6/7-channel Universal RC Transmitter & Receiver** system built on **Arduino Uno R3 (Transmitter)** and **Arduino Nano (Receiver)** using **nRF24L01+ PA+LNA** transceivers, a **TM1637 4-digit 7-segment display**, dual **HW-504** analog joysticks, tactile navigation buttons, auxiliary switches, buzzer feedback, and persistent EEPROM configuration.
 
-> **Companion Repository (PC Key-Mapping & Gaming Software):**
-> Want to use this RC transmitter/receiver to play PC games (e.g., *Need for Speed* / car racing, FPS, or flight sims) via keyboard & mouse emulation?
-> Visit the synchronized companion repository: **[Universal-RC-PC-Gamepad-Bridge](https://github.com/Arkadip2007/Universal-RC-PC-Gamepad-Bridge)**.
+> **Companion Repository (PC Key-Mapping & Studio Software):**
+> Want to use this RC transmitter/receiver to play PC games (*Minecraft*, *Need for Speed*, shooters, sims) via custom range mapping, PCHIP speed curves, and Mix-Up macros?
+> Visit the synchronized companion repository: **[Universal-RC-PC-Gamepad-Bridge](https://github.com/Arkadip2007/Universal-RC-PC-Gamepad-Bridge)** (**RC Bridge Studio `v7.2.6`**).
 >
-> **▶ Live Control Demo (YouTube):** [Watch the Need for Speed wireless controller gameplay demo on YouTube](https://youtu.be/wHDnRV4UjGA?si=zFA34A4zPVoEdpAl) powered by this Transmitter/Receiver and the PC Gamepad Bridge.
+> **▶ Live Control Demo (YouTube):** [Watch the wireless controller gameplay demo on YouTube](https://youtu.be/wHDnRV4UjGA?si=zFA34A4zPVoEdpAl) powered by this Transmitter/Receiver and the PC Gamepad Bridge.
 
 ---
 
@@ -33,7 +33,7 @@ Pre-compiled `.hex` binaries (Uno TX & Nano RX) and `.ino` source bundles are pu
 | Repository | Purpose | Tech Stack | Release Packages |
 | :--- | :--- | :--- | :--- |
 | **[Universal-RC-Transmitter-Receiver](https://github.com/Arkadip2007/Universal-RC-Transmitter-Receiver)** *(This Repo)* | 2.4 GHz wireless RC transmitter & receiver firmware, PWM/Aux outputs, LED menu UI, RF sync, & telemetry | Arduino C++ (`ATmega328P`), `RF24`, `TM1637`, `Servo`, `EEPROM` | Pre-compiled `.hex` (Uno/Nano) + `.zip` sketches |
-| **[Universal-RC-PC-Gamepad-Bridge](https://github.com/Arkadip2007/Universal-RC-PC-Gamepad-Bridge)** | Windows bridge converting Receiver USB serial telemetry into customizable Keyboard & Mouse inputs for PC games | Python 3, **Tkinter (`ttk`)**, `PySerial`, `PyDirectInput`, Win32 `ctypes` | Standalone Windows `.exe` + Portable `.zip` |
+| **[Universal-RC-PC-Gamepad-Bridge](https://github.com/Arkadip2007/Universal-RC-PC-Gamepad-Bridge)** | Windows Studio (`v7.2.6`) converting Receiver USB serial telemetry into multi-lane range maps, PCHIP curves, Mix-Ups & Keyboard/Mouse inputs | Python 3, **PySide6 (Qt 6)**, `PySerial`, `PyDirectInput`, Win32 `ctypes` | Standalone Windows `.exe` + Portable `.zip` |
 
 ### End-to-End Architecture
 
@@ -44,21 +44,25 @@ Pre-compiled `.hex` binaries (Uno TX & Nano RX) and `.ino` source bundles are pu
    • TM1637 Display + Buzzer + D4/D5                                └──▶ USB Serial @ 115200 baud (Toggled via TX: D5 x 6 clicks)
                                                                               │
                                                                               ▼
-                                                 [ Universal-RC-PC-Gamepad-Bridge (PC) ]
-                                                    • Maps 10 sub-channels -> WASD / Mouse / Any Key (e.g., NFS Racing)
+                                                 [ RC Bridge Studio v7.2.6 (Universal-RC-PC-Gamepad-Bridge) ]
+                                                    • Multi-lane 1000-2000 range pills, 15-pt PCHIP curves & Mix-Up macros
 ```
 
 ---
 
 ## Hardware Showcase
 
-| Transmitter (Mode 2, Arduino Uno R3 + nRF24L01+ PA+LNA) | Transmitter Powered (`----` Search / Live Display) |
+| Transmitter (Mode 2, Arduino Uno R3 + TM1637 `CH5E` Menu) | Transmitter & Receiver Live Link (`44:49`) |
 | :---: | :---: |
-| ![Transmitter Front](docs/images/transmitter_front.jpg) | ![Transmitter Powered](docs/images/transmitter_powered.jpg) |
+| ![Transmitter Front CH5E](docs/images/transmitter_menu_ch5e.jpg) | ![Transmitter & Receiver Live](docs/images/transmitter_receiver_live.jpg) |
 
-| Transmitter Panel Markings & Pin Layout | Receiver (Arduino Nano + nRF24L01+ PA+LNA) |
+| Receiver Side View (Arduino Nano + nRF24L01+ PA+LNA) | Receiver Breadboard View |
 | :---: | :---: |
-| ![Transmitter Labeled](docs/images/transmitter_labeled.jpg) | ![Receiver Hardware](docs/images/receiver_hardware.jpg) |
+| ![Receiver Side](docs/images/receiver_side.jpg) | ![Receiver Top](docs/images/receiver_top.jpg) |
+
+| Transmitter & Receiver (`L05t` Failsafe / Disconnect Alert) |
+| :---: |
+| ![Transmitter & Receiver L05t](docs/images/transmitter_receiver_lost.jpg) |
 
 ---
 
